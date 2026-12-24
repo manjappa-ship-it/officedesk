@@ -11,9 +11,7 @@
   OfficeDesk — QR-based Facility & IT Help Desk (single-file application)
   ----------------------------------------------------------------------------
   Views (all in this one file, selected with URL parameters):
-    index.html                                   → Home / launcher
-    index.html?form=facility&location=Pantry+F3  → Employee Form A (no login)
-    index.html?form=it&location=Meeting+Room+A   → Employee Form B (no login)
+    index.html                                   → Employee request form (no login) — the QR code opens this
     index.html?view=status&id=IT-2048            → Ticket status lookup
     index.html?view=admin                        → Admin dashboard (login)
     index.html?view=exec                         → Management dashboard (read-only)
@@ -374,7 +372,7 @@ td .tid{font-family:var(--mono);font-weight:800;color:var(--ink);white-space:now
    'supabase' : shared Postgres + realtime. Run supabase.sql once, then fill url/anonKey.
    'firebase' : shared Firestore + realtime. Paste your web config, deploy firestore.rules.
    With 'supabase' / 'firebase', admins sign in with accounts you create in that
-   service's Auth panel, and settings (EmailJS, webhook, staff, zones) are stored
+   service's Auth panel, and settings (EmailJS, webhook, locations) are stored
    centrally so every phone that submits a ticket sends the same notifications.
    ============================================================================= */
 const BACKEND = {
@@ -403,7 +401,7 @@ const LIBS = {
 /* =============================================================================
    2. DOMAIN CONSTANTS
    ============================================================================= */
-const STATUSES = ['Open', 'Assigned', 'In Progress', 'On Hold', 'Resolved', 'Closed'];
+const STATUSES = ['Open', 'In Progress', 'On Hold', 'Resolved', 'Closed'];
 const DONE = new Set(['Resolved', 'Closed']);
 const PRIORITIES = ['Low', 'Medium', 'High'];
 const IMPACTS = [
@@ -421,6 +419,10 @@ const IT_CATEGORIES = [
   { v: 'Laptop / Hardware', icon: 'laptop' }, { v: 'Projector / AV', icon: 'projector' },
   { v: 'Access Card', icon: 'card' }, { v: 'Software', icon: 'code' }, { v: 'Other', icon: 'dots' }
 ];
+/* One combined category list for the single form. A ticket's type (FAC-… or IT-…) is derived from its category. */
+const ALL_CATEGORIES = [...FAC_CATEGORIES.filter(c => c.v !== 'Other'), ...IT_CATEGORIES];
+const IT_CATEGORY_SET = new Set(IT_CATEGORIES.map(c => c.v).filter(v => v !== 'Other'));
+const typeForCategory = (cat) => IT_CATEGORY_SET.has(cat) ? 'it' : 'facility';
 const TYPE_META = {
   facility: { label: 'Facility', prefix: 'FAC', start: 1001, cls: 't-fac', color: '#0d9488' },
   it: { label: 'IT', prefix: 'IT', start: 2001, cls: 't-it', color: '#7c3aed' }
@@ -430,13 +432,9 @@ const DEFAULT_SETTINGS = {
   orgName: 'Acme Corp',
   appUrl: '',                       // public URL used in QR codes & email links (blank = current URL)
   admin: { email: 'admin@office.com', passHash: '' },   // local mode only (hash filled on first load)
-  staff: ['Ravi Kumar (Facilities)', 'Priya Nair (Housekeeping)', 'Arjun Mehta (Electrical)',
-          'Sneha Iyer (IT Support)', 'Karan Shah (Network)', 'Vendor – Coolair AC'],
-  facilityLocations: ['Pantry – Floor 1', 'Pantry – Floor 2', 'Pantry – Floor 3', 'Washroom – Floor 1', 'Washroom – Floor 2',
-          'Washroom – Floor 3', 'Reception', 'Meeting Room A', 'Meeting Room B', 'Workstation Area – Floor 1',
-          'Workstation Area – Floor 2', 'Workstation Area – Floor 3', 'Server Room', 'Parking'],
-  itLocations: ['Meeting Room A', 'Meeting Room B', 'Board Room', 'Reception', 'Workstation Area – Floor 1',
-          'Workstation Area – Floor 2', 'Workstation Area – Floor 3', 'Print Corner – Floor 2', 'Training Room'],
+  locations: ['Pantry Area', 'Reception Area', 'Phone Booth 1', 'Phone Booth 2', 'Phone Booth 3', 'Phone Booth 4',
+          'Meeting Room 1', 'Meeting Room 2', 'Meeting Room 3', 'Meeting Room 4', 'Product Team Area', 'Tech Team Area',
+          'Accounts/HR/Admin Area', 'Sales Area', 'Deployment Area'],
   slaHours: { High: 4, Medium: 24, Low: 72 },          // target time to resolve
   responseHours: { High: 1, Medium: 4, Low: 8 },       // target time to first response (shown to employees)
   notify: {
@@ -646,26 +644,26 @@ function buildSampleTickets() {
   const now = Date.now();
   // [type, hoursAgo, location, category, priority/impact, desc, reporter, contact, status, assignee, resolveAfterH, photo, notes]
   const rows = [
-    ['facility', 2.5, 'Pantry – Floor 3', 'Pantry Supplies', 'Medium', 'Coffee beans and milk sachets are out. Sugar dispenser also empty.', 'Neha Gupta', 'neha.g@acme.com', 'Open', '', null, null, []],
-    ['it', 1.2, 'Meeting Room A', 'Projector / AV', 'Whole Floor / Critical', 'Projector shows "No signal" with every laptop. Client presentation at 3 PM.', 'Rahul Verma', 'rahul.v@acme.com', 'In Progress', 'Sneha Iyer (IT Support)', null, samplePhoto('#312e81', '#7c3aed', 'Projector: NO SIGNAL'), ['Checked HDMI switcher — replacing cable.']],
-    ['facility', 7, 'Washroom – Floor 2', 'Plumbing', 'High', 'Tap in the gents washroom is leaking continuously, water on the floor.', '', '', 'Assigned', 'Ravi Kumar (Facilities)', null, samplePhoto('#0e7490', '#155e75', 'Leaking tap – Floor 2'), []],
-    ['it', 20, 'Workstation Area – Floor 2', 'Wi-Fi / Internet', 'My Team', 'Wi-Fi keeps dropping every 10 minutes near desks 2-40 to 2-55.', 'Ananya Das', 'ananya.d@acme.com', 'On Hold', 'Karan Shah (Network)', null, null, ['Access point replacement ordered, ETA 2 days.']],
-    ['facility', 30, 'Workstation Area – Floor 1', 'Electrical / AC', 'High', 'AC not cooling at all in the east wing, temperature is around 29°C.', 'Vikram Singh', '98200 11223', 'In Progress', 'Vendor – Coolair AC', null, null, ['Vendor visit scheduled.']],
-    ['it', 50, 'Print Corner – Floor 2', 'Printer / Scanner', 'My Team', 'Printer shows paper jam but there is no paper stuck. Nobody on Floor 2 can print.', 'Meera Pillai', 'meera.p@acme.com', 'Resolved', 'Sneha Iyer (IT Support)', 3.2, samplePhoto('#475569', '#1e293b', 'Printer: Paper jam E-04'), ['Cleared sensor and rebooted. Working.']],
-    ['facility', 75, 'Pantry – Floor 1', 'Housekeeping / Cleaning', 'Medium', 'Pantry sink clogged and dishes piling up after lunch.', '', '', 'Resolved', 'Priya Nair (Housekeeping)', 5, null, ['Cleared drain, sink cleaned.']],
-    ['it', 120, 'Reception', 'Access Card', 'Just Me', 'New joiner access card not working on Floor 3 door.', 'Arun Joseph', 'arun.j@acme.com', 'Closed', 'Sneha Iyer (IT Support)', 6, null, ['Access group updated in the card system.']],
-    ['facility', 170, 'Meeting Room B', 'Furniture', 'Low', 'Two chairs have broken height adjustment levers.', 'Kavya Reddy', 'kavya.r@acme.com', 'Resolved', 'Ravi Kumar (Facilities)', 40, null, ['Replaced levers from spare stock.']],
-    ['it', 250, 'Workstation Area – Floor 3', 'Laptop / Hardware', 'Just Me', 'Laptop battery drains in 40 minutes and gets very hot.', 'Siddharth Rao', 'sid.rao@acme.com', 'Resolved', 'Sneha Iyer (IT Support)', 26, null, ['Battery replaced under warranty.']],
-    ['facility', 330, 'Pantry – Floor 2', 'Pantry Supplies', 'Low', 'Please restock green tea and paper cups.', 'Fatima Sheikh', 'fatima.s@acme.com', 'Closed', 'Priya Nair (Housekeeping)', 20, null, []],
-    ['it', 430, 'Board Room', 'Software', 'My Team', 'Teams Rooms console stuck on "Signing in" for the whole morning.', 'Rohan Kapoor', 'rohan.k@acme.com', 'Resolved', 'Karan Shah (Network)', 9, null, ['Re-registered device account.']],
-    ['facility', 760, 'Washroom – Floor 3', 'Housekeeping / Cleaning', 'Medium', 'Soap and tissue dispensers empty in ladies washroom.', '', '', 'Resolved', 'Priya Nair (Housekeeping)', 2, null, []],
-    ['facility', 820, 'Reception', 'Electrical / AC', 'Medium', 'Two ceiling lights flickering above the reception desk.', 'Anjali Menon', 'anjali.m@acme.com', 'Resolved', 'Arjun Mehta (Electrical)', 30, null, ['Replaced tube lights.']],
-    ['it', 900, 'Training Room', 'Wi-Fi / Internet', 'Whole Floor / Critical', 'No internet in training room during onboarding session for 25 people.', 'HR Team', 'hr@acme.com', 'Closed', 'Karan Shah (Network)', 2.5, null, ['Switch port was disabled; re-enabled.']],
-    ['facility', 980, 'Pantry – Floor 3', 'Pantry Supplies', 'Medium', 'Water dispenser empty, no spare cans in the pantry.', 'Deepak Joshi', 'deepak.j@acme.com', 'Resolved', 'Priya Nair (Housekeeping)', 4, null, []],
-    ['facility', 1050, 'Workstation Area – Floor 2', 'Stationery', 'Low', 'Need whiteboard markers and sticky notes for the design team.', 'Ishita Bose', 'ishita.b@acme.com', 'Closed', 'Ravi Kumar (Facilities)', 50, null, []],
-    ['it', 1120, 'Workstation Area – Floor 1', 'Laptop / Hardware', 'Just Me', 'External monitor flickers when connected through the dock.', 'Manish Tiwari', 'manish.t@acme.com', 'Resolved', 'Sneha Iyer (IT Support)', 96, null, ['Dock firmware updated; replaced cable.']],
-    ['facility', 1200, 'Pantry – Floor 1', 'Pantry Supplies', 'Low', 'Microwave in pantry not heating properly.', 'Pooja Sharma', 'pooja.s@acme.com', 'Resolved', 'Arjun Mehta (Electrical)', 80, null, ['Replaced with new microwave.']],
-    ['facility', 1350, 'Parking', 'Electrical / AC', 'High', 'Basement parking lights off in row C — safety issue at night.', 'Security Desk', 'security@acme.com', 'Closed', 'Arjun Mehta (Electrical)', 3, null, ['Tripped breaker reset.']]
+    ['facility', 2.5, 'Pantry Area', 'Pantry Supplies', 'Medium', 'Coffee beans and milk sachets are out. Sugar dispenser also empty.', 'Neha Gupta', 'neha.g@acme.com', 'Open', '', null, null, []],
+    ['it', 1.2, 'Meeting Room 1', 'Projector / AV', 'Whole Floor / Critical', 'Projector shows "No signal" with every laptop. Client presentation at 3 PM.', 'Rahul Verma', 'rahul.v@acme.com', 'In Progress', '', null, samplePhoto('#312e81', '#7c3aed', 'Projector: NO SIGNAL'), ['Checked HDMI switcher — replacing cable.']],
+    ['facility', 7, 'Pantry Area', 'Plumbing', 'High', 'Pantry sink tap is leaking continuously, water on the floor.', '', '', 'Open', '', null, samplePhoto('#0e7490', '#155e75', 'Leaking tap – Floor 2'), []],
+    ['it', 20, 'Tech Team Area', 'Wi-Fi / Internet', 'My Team', 'Wi-Fi keeps dropping every 10 minutes near desks 2-40 to 2-55.', 'Ananya Das', 'ananya.d@acme.com', 'On Hold', '', null, null, ['Access point replacement ordered, ETA 2 days.']],
+    ['facility', 30, 'Sales Area', 'Electrical / AC', 'High', 'AC not cooling at all in the east wing, temperature is around 29°C.', 'Vikram Singh', '98200 11223', 'In Progress', '', null, null, ['Vendor visit scheduled.']],
+    ['it', 50, 'Accounts/HR/Admin Area', 'Printer / Scanner', 'My Team', 'Printer shows paper jam but there is no paper stuck. Nobody on Floor 2 can print.', 'Meera Pillai', 'meera.p@acme.com', 'Resolved', '', 3.2, samplePhoto('#475569', '#1e293b', 'Printer: Paper jam E-04'), ['Cleared sensor and rebooted. Working.']],
+    ['facility', 75, 'Pantry Area', 'Housekeeping / Cleaning', 'Medium', 'Pantry sink clogged and dishes piling up after lunch.', '', '', 'Resolved', '', 5, null, ['Cleared drain, sink cleaned.']],
+    ['it', 120, 'Reception Area', 'Access Card', 'Just Me', 'New joiner access card not working on Floor 3 door.', 'Arun Joseph', 'arun.j@acme.com', 'Closed', '', 6, null, ['Access group updated in the card system.']],
+    ['facility', 170, 'Meeting Room 2', 'Furniture', 'Low', 'Two chairs have broken height adjustment levers.', 'Kavya Reddy', 'kavya.r@acme.com', 'Resolved', '', 40, null, ['Replaced levers from spare stock.']],
+    ['it', 250, 'Product Team Area', 'Laptop / Hardware', 'Just Me', 'Laptop battery drains in 40 minutes and gets very hot.', 'Siddharth Rao', 'sid.rao@acme.com', 'Resolved', '', 26, null, ['Battery replaced under warranty.']],
+    ['facility', 330, 'Pantry Area', 'Pantry Supplies', 'Low', 'Please restock green tea and paper cups.', 'Fatima Sheikh', 'fatima.s@acme.com', 'Closed', '', 20, null, []],
+    ['it', 430, 'Phone Booth 1', 'Software', 'My Team', 'Teams Rooms console stuck on "Signing in" for the whole morning.', 'Rohan Kapoor', 'rohan.k@acme.com', 'Resolved', '', 9, null, ['Re-registered device account.']],
+    ['facility', 760, 'Reception Area', 'Housekeeping / Cleaning', 'Medium', 'Reception washroom soap and tissue dispensers are empty.', '', '', 'Resolved', '', 2, null, []],
+    ['facility', 820, 'Reception Area', 'Electrical / AC', 'Medium', 'Two ceiling lights flickering above the reception desk.', 'Anjali Menon', 'anjali.m@acme.com', 'Resolved', '', 30, null, ['Replaced tube lights.']],
+    ['it', 900, 'Meeting Room 4', 'Wi-Fi / Internet', 'Whole Floor / Critical', 'No internet in Meeting Room 4 during onboarding session for 25 people.', 'HR Team', 'hr@acme.com', 'Closed', '', 2.5, null, ['Switch port was disabled; re-enabled.']],
+    ['facility', 980, 'Pantry Area', 'Pantry Supplies', 'Medium', 'Water dispenser empty, no spare cans in the pantry.', 'Deepak Joshi', 'deepak.j@acme.com', 'Resolved', '', 4, null, []],
+    ['facility', 1050, 'Product Team Area', 'Stationery', 'Low', 'Need whiteboard markers and sticky notes for the design team.', 'Ishita Bose', 'ishita.b@acme.com', 'Closed', '', 50, null, []],
+    ['it', 1120, 'Deployment Area', 'Laptop / Hardware', 'Just Me', 'External monitor flickers when connected through the dock.', 'Manish Tiwari', 'manish.t@acme.com', 'Resolved', '', 96, null, ['Dock firmware updated; replaced cable.']],
+    ['facility', 1200, 'Pantry Area', 'Pantry Supplies', 'Low', 'Microwave in pantry not heating properly.', 'Pooja Sharma', 'pooja.s@acme.com', 'Resolved', '', 80, null, ['Replaced with new microwave.']],
+    ['facility', 1350, 'Deployment Area', 'Electrical / AC', 'High', 'Half the ceiling lights are off in the deployment area.', 'Security Desk', 'security@acme.com', 'Closed', '', 3, null, ['Tripped breaker reset.']]
   ];
   const counters = { facility: TYPE_META.facility.start, it: TYPE_META.it.start };
   // Oldest first so IDs ascend with time.
@@ -865,7 +863,7 @@ const SupabaseAdapter = {
      tickets/{ticketId}   ticket documents (doc id = "FAC-1024")
      meta/counters        { facility: 1023, it: 2047 } — incremented in a transaction
      config/public        public settings (org name, zones, notification config)
-     config/private       admin-only settings (staff list, SLA)  */
+     config/private       admin-only settings (SLA targets)  */
 const FirebaseAdapter = {
   name: 'firebase', label: 'Firebase Firestore (shared, realtime)', shared: true,
   fs: null, auth: null, db: null, authMod: null, _subs: new Set(), _unsub: null, _primed: false,
@@ -922,8 +920,8 @@ const FirebaseAdapter = {
   },
   async saveSettings(s) {
     const { doc, setDoc } = this.fs;
-    const pub = { orgName: s.orgName, appUrl: s.appUrl, facilityLocations: s.facilityLocations, itLocations: s.itLocations, responseHours: s.responseHours, notify: s.notify };
-    const priv = { staff: s.staff, slaHours: s.slaHours };
+    const pub = { orgName: s.orgName, appUrl: s.appUrl, locations: s.locations, responseHours: s.responseHours, notify: s.notify };
+    const priv = { slaHours: s.slaHours };
     await setDoc(doc(this.db, 'config', 'public'), pub); await setDoc(doc(this.db, 'config', 'private'), priv);
   },
   async signIn(email, pass) { try { const c = await this.authMod.signInWithEmailAndPassword(this.auth, email, pass); return { email: c.user.email }; } catch (e) { throw new Error('Sign-in failed: ' + (e.code || e.message)); } },
@@ -1127,8 +1125,7 @@ const App = {
     const form = (p.get('form') || '').toLowerCase();
     const view = (p.get('view') || '').toLowerCase();
     const root = $('#app');
-    document.title = 'OfficeDesk · ' + (form ? (form === 'it' ? 'IT Support Request' : 'Facility Request') : view ? ({ admin: 'Admin', exec: 'Management Dashboard', status: 'Ticket Status' }[view] || 'Help Desk') : 'Help Desk');
-    if (form === 'facility' || form === 'it') { this.view = 'form'; return renderForm(root, form, p.get('location') || ''); }
+    document.title = 'OfficeDesk · ' + (view ? ({ admin: 'Admin', exec: 'Management Dashboard', status: 'Ticket Status' }[view] || 'Help Desk') : 'Report an Issue');
     if (view === 'status') { this.view = 'status'; return renderStatus(root, p.get('id') || ''); }
     if (view === 'admin' || view === 'exec') {
       const needsLogin = view === 'admin' || DB.shared;   // exec is public in local demo mode, protected with a real backend
@@ -1139,7 +1136,8 @@ const App = {
       const tid = p.get('ticket'); if (tid) { this.setParam({ ticket: null }); this.openTicket(tid); }
       return;
     }
-    this.view = 'home'; renderHome(root);
+    // Default page (and any old ?form= links): the single employee request form.
+    this.view = 'form'; renderForm(root, p.get('location') || '');
   },
 
   async loadTickets() {
@@ -1186,7 +1184,6 @@ const App = {
     }
     if (patch.assignedTo !== undefined && patch.assignedTo !== t.assignedTo) {
       historyText = historyText || (patch.assignedTo ? `Assigned to ${patch.assignedTo}` : 'Unassigned');
-      if (patch.assignedTo && t.status === 'Open' && !patch.status) { p.status = 'Assigned'; if (!t.firstResponseAt) p.firstResponseAt = now; }
     }
     if (patch.priority && patch.priority !== t.priority) historyText = historyText || `Priority → ${patch.priority}`;
     if (historyText) p.history = (t.history || []).concat([{ at: now, text: historyText, by: this.session?.email || 'Admin' }]);
@@ -1264,137 +1261,86 @@ function toggleBellMenu() {
 }
 
 /* =============================================================================
-   8. HOME / LAUNCHER
+   9. EMPLOYEE REQUEST FORM (single page, mobile-first, no login)
    ============================================================================= */
-function renderHome(root) {
-  const local = DB.name === 'local';
-  root.innerHTML = `${topbar('')}
-  <main class="wrap" style="max-width:1100px">
-    <div class="page-head"><div><h1>How can we help today?</h1><p>Report a facility or IT problem in under 30 seconds — no login needed.</p></div></div>
-    <div class="home-grid">
-      <a class="card home-card" data-nav href="?form=facility"><span class="ico" style="background:linear-gradient(150deg,#14b8a6,#0f766e)">${icon('wrench', 'lg')}</span>
-        <h3>Facility, Pantry &amp; Maintenance</h3><p>AC, lights, plumbing, cleaning, pantry supplies, furniture, stationery.</p></a>
-      <a class="card home-card" data-nav href="?form=it"><span class="ico" style="background:linear-gradient(150deg,#9a6bff,#6d28d9)">${icon('monitor', 'lg')}</span>
-        <h3>IT, Internet &amp; Equipment</h3><p>Wi-Fi, printers, laptops, projectors, access cards, software.</p></a>
-      <a class="card home-card" data-nav href="?view=status"><span class="ico" style="background:linear-gradient(150deg,#60a5fa,#2563eb)">${icon('search', 'lg')}</span>
-        <h3>Check ticket status</h3><p>Enter your ticket ID (e.g. FAC-1024 or IT-2048) to see progress.</p></a>
-      <a class="card home-card" data-nav href="?view=admin"><span class="ico" style="background:linear-gradient(150deg,#7c75ff,#4338ca)">${icon('lock', 'lg')}</span>
-        <h3>Admin dashboard</h3><p>Triage, assign and resolve tickets. Generate QR posters. Configure alerts.</p></a>
-      <a class="card home-card" data-nav href="?view=exec"><span class="ico" style="background:linear-gradient(150deg,#fbbf24,#d97706)">${icon('chart', 'lg')}</span>
-        <h3>Management dashboard</h3><p>Read-only KPIs, trends and hotspots for weekly &amp; monthly reviews.</p></a>
-    </div>
-    ${local ? `<div class="card pad" style="margin-top:18px"><div class="card-title">${icon('sun')} Demo mode tips</div>
-      <ul class="small" style="margin:0;padding-left:18px;color:var(--ink2);line-height:1.7">
-        <li>Data is stored in this browser only (localStorage). See README to switch to Supabase or Firebase for office-wide use.</li>
-        <li>Admin sign-in: <b class="mono">admin@office.com</b> / <b class="mono">admin123</b> — change it in Settings.</li>
-        <li>Open the Admin dashboard in one tab and submit a form in another to watch live alerts, the bell badge and the chime.</li>
-      </ul></div>` : ''}
-  </main>`;
-  bindTopbar();
-}
-
-/* =============================================================================
-   9. EMPLOYEE FORMS (mobile-first, no login)
-   ============================================================================= */
-function renderForm(root, type, presetLoc) {
-  const isIT = type === 'it';
+function renderForm(root, presetLoc) {
   const S = App.settings;
-  const locs = isIT ? S.itLocations : S.facilityLocations;
-  const cats = isIT ? IT_CATEGORIES : FAC_CATEGORIES;
+  const locs = S.locations && S.locations.length ? S.locations : DEFAULT_SETTINGS.locations;
   let me = {}; try { me = JSON.parse(localStorage.getItem('officedesk.me') || '{}'); } catch { me = {}; }
   const known = locs.find(l => l.toLowerCase() === presetLoc.toLowerCase());
-  const state = { location: known || presetLoc || '', locked: !!presetLoc, category: '', priority: isIT ? '' : 'Medium', impact: '', photo: null, anonymous: false };
+  const state = { location: known || '', category: '', priority: 'Medium', photo: null, anonymous: false };
   const quick = locs.slice(0, 6);
 
-  const prioritySeg = isIT
-    ? `<div class="seg" role="radiogroup" aria-label="Impact level" id="f-impact">${IMPACTS.map(i => `<button type="button" role="radio" aria-checked="false" data-v="${esc(i.v)}" data-tone="${i.tone}">${esc(i.v.replace(' / Critical', ''))}<small>${esc(i.sub)}</small></button>`).join('')}</div>`
-    : `<div class="seg" role="radiogroup" aria-label="Priority" id="f-priority">${[['Low', 'Can wait', 'low'], ['Medium', 'Today please', 'med'], ['High', 'Urgent / unsafe', 'high']].map(([v, s, tone]) => `<button type="button" role="radio" aria-checked="${v === 'Medium'}" data-v="${v}" data-tone="${tone}">${v}<small>${s}</small></button>`).join('')}</div>`;
-
   root.innerHTML = `
-  <main class="form-shell ${isIT ? 'theme-it' : 'theme-fac'}">
-    <div class="form-hero ${isIT ? 'it' : 'fac'}">
-      <div class="org">${esc(S.orgName)} · ${isIT ? 'IT Help Desk' : 'Facilities'}</div>
-      <h1>${isIT ? 'IT, Internet &amp; Equipment Support' : 'Facility, Pantry &amp; Maintenance'}</h1>
-      <p>${isIT ? 'Tell us what is not working. We will follow up by email.' : 'Spotted a problem? Report it in a few taps — anonymously if you prefer.'}</p>
+  <main class="form-shell">
+    <div class="form-hero" style="background:linear-gradient(135deg,#7c75ff,#4338ca 70%)">
+      <div class="org">${esc(S.orgName)} · Office Help Desk</div>
+      <h1>Report an issue</h1>
+      <p>Facility, pantry, cleaning or IT problem? Tell us in a few taps — anonymously if you prefer.</p>
     </div>
     <form id="req-form" class="card pad" novalidate>
       <div class="field" id="fld-loc">
-        <span class="lbl">${isIT ? 'Location / desk / meeting room' : 'Location / zone'} <span class="req">*</span></span>
-        <div id="loc-locked" class="${state.locked ? '' : 'hidden'}"><div class="loc-lock">${icon('pin')}<span id="loc-locked-txt">${esc(state.location)}</span><span class="spacer"></span><button type="button" class="btn sm" id="loc-change">Change</button></div></div>
-        <div id="loc-pick" class="${state.locked ? 'hidden' : ''}">
-          <div class="chips" role="group" aria-label="Quick locations">${quick.map(l => `<button type="button" class="chip" aria-pressed="false" data-loc="${esc(l)}">${esc(l)}</button>`).join('')}</div>
-          <select class="input" id="f-loc" style="margin-top:10px" aria-label="All locations">
-            <option value="">More locations…</option>${locs.map(l => `<option>${esc(l)}</option>`).join('')}<option value="__other">Other (type below)</option>
-          </select>
-          <input class="input hidden" id="f-loc-other" style="margin-top:10px" placeholder="Type the location" maxlength="80">
-        </div>
-        ${isIT ? `<input class="input" id="f-desk" style="margin-top:10px" placeholder="Desk / asset number (optional), e.g. 2-45 or LT-0931" maxlength="40" aria-label="Desk or asset number">` : ''}
+        <span class="lbl" id="loc-lbl">Location <span class="req">*</span></span>
+        <div class="chips" role="group" aria-labelledby="loc-lbl">${quick.map(l => `<button type="button" class="chip" aria-pressed="false" data-loc="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+        <select class="input" id="f-loc" style="margin-top:10px" aria-label="All locations">
+          <option value="">${quick.length < locs.length ? 'More locations…' : 'Choose a location…'}</option>${locs.map(l => `<option>${esc(l)}</option>`).join('')}<option value="__other">Other (type below)</option>
+        </select>
+        <input class="input hidden" id="f-loc-other" style="margin-top:10px" placeholder="Type the location" maxlength="80" aria-label="Other location">
         <div class="field-err">Please choose where the problem is.</div>
       </div>
 
       <div class="field" id="fld-cat">
         <span class="lbl" id="cat-lbl">Category <span class="req">*</span></span>
-        <div class="tiles" role="radiogroup" aria-labelledby="cat-lbl">${cats.map(c => `<button type="button" class="tile" role="radio" aria-checked="false" data-v="${esc(c.v)}">${icon(c.icon)}<span>${esc(c.v)}</span></button>`).join('')}</div>
+        <div class="tiles" role="radiogroup" aria-labelledby="cat-lbl">${ALL_CATEGORIES.map(c => `<button type="button" class="tile" role="radio" aria-checked="false" data-v="${esc(c.v)}">${icon(c.icon)}<span>${esc(c.v)}</span></button>`).join('')}</div>
         <div class="field-err">Please pick a category.</div>
       </div>
 
-      <div class="field" id="fld-prio"><span class="lbl">${isIT ? 'Impact level' : 'Priority / urgency'} <span class="req">*</span></span>${prioritySeg}<div class="field-err">Please choose who is affected.</div></div>
+      <div class="field" id="fld-prio"><span class="lbl" id="prio-lbl">Priority <span class="req">*</span></span>
+        <div class="seg" role="radiogroup" aria-labelledby="prio-lbl" id="f-priority">${[['Low', 'Can wait', 'low'], ['Medium', 'Today please', 'med'], ['High', 'Urgent / unsafe', 'high']].map(([v, sub, tone]) => `<button type="button" role="radio" aria-checked="${v === 'Medium'}" data-v="${v}" data-tone="${tone}">${v}<small>${sub}</small></button>`).join('')}</div></div>
 
       <div class="field" id="fld-desc">
         <label class="lbl" for="f-desc">Describe the issue <span class="req">*</span></label>
-        <textarea class="input" id="f-desc" maxlength="1000" placeholder="${isIT ? 'e.g. Wi-Fi drops every few minutes near desk 2-40, since this morning.' : 'e.g. Coffee machine out of beans and milk on Floor 3.'}"></textarea>
+        <textarea class="input" id="f-desc" maxlength="1000" placeholder="e.g. Coffee machine is out of beans, or Wi-Fi keeps dropping in Meeting Room 2."></textarea>
         <div class="row tiny muted" style="margin-top:4px"><span>A short sentence is enough.</span><span class="spacer"></span><span id="desc-count">0/1000</span></div>
         <div class="field-err">Please add a short description (at least 5 characters).</div>
       </div>
 
       <div class="field">
-        <span class="lbl">${isIT ? 'Photo or screenshot' : 'Photo'} <span class="muted" style="font-weight:500">(optional)</span></span>
+        <span class="lbl">Photo <span class="muted" style="font-weight:500">(optional)</span></span>
         <input type="file" id="f-photo" accept="image/*" class="sr-only">
         <label for="f-photo" class="photo-drop" id="photo-drop">${icon('camera', 'lg')}<div style="margin-top:6px"><b>Tap to take or upload a photo</b><br><span class="tiny">Compressed automatically before upload</span></div></label>
         <div class="photo-prev hidden" id="photo-prev"><img alt="Selected photo preview"><div class="small"><b>Photo attached</b><div class="tiny muted" id="photo-meta"></div></div><span class="spacer"></span><button type="button" class="btn sm danger" id="photo-rm">${icon('trash')}Remove</button></div>
       </div>
 
-      ${isIT ? `
-      <div class="grid2">
-        <div class="field" id="fld-name"><label class="lbl" for="f-name">Your name <span class="req">*</span></label><input class="input" id="f-name" autocomplete="name" value="${esc(me.name || '')}" maxlength="80"><div class="field-err">Name is required for IT follow-up.</div></div>
-        <div class="field" id="fld-email"><label class="lbl" for="f-email">Work email <span class="req">*</span></label><input class="input" id="f-email" type="email" autocomplete="email" inputmode="email" value="${esc(me.contact && me.contact.includes('@') ? me.contact : '')}" maxlength="120"><div class="field-err">Please enter a valid email.</div></div>
-      </div>` : `
       <div class="field"><label class="switch"><input type="checkbox" id="f-anon"><span class="track"></span>Report anonymously</label></div>
       <div class="grid2" id="who-fields">
         <div class="field"><label class="lbl" for="f-name">Your name <span class="muted" style="font-weight:500">(optional)</span></label><input class="input" id="f-name" autocomplete="name" value="${esc(me.name || '')}" maxlength="80"></div>
-        <div class="field"><label class="lbl" for="f-contact">Email or phone <span class="muted" style="font-weight:500">(optional)</span></label><input class="input" id="f-contact" autocomplete="email" value="${esc(me.contact || '')}" maxlength="120"></div>
-      </div>`}
+        <div class="field"><label class="lbl" for="f-contact">Email or phone number <span class="muted" style="font-weight:500">(optional)</span></label><input class="input" id="f-contact" autocomplete="email" value="${esc(me.contact || '')}" maxlength="120"></div>
+      </div>
 
-      <div class="submit-bar"><button type="submit" class="btn lg block ${isIT ? 'violet' : 'teal'}" id="f-submit">${icon('check')} Submit request</button>
-        <p class="tiny muted" style="text-align:center;margin:8px 0 0"><a data-nav href="?view=status">Check an existing ticket</a> · <a data-nav href="?form=${isIT ? 'facility' : 'it'}${presetLoc ? '&location=' + encodeURIComponent(presetLoc) : ''}">${isIT ? 'Facility issue instead?' : 'IT issue instead?'}</a></p></div>
+      <div class="submit-bar"><button type="submit" class="btn lg block primary" id="f-submit">${icon('check')} Submit</button></div>
     </form>
   </main>`;
 
   const form = $('#req-form');
+  const other = $('#f-loc-other');
   const setLoc = (v) => {
     state.location = v;
     $$('.chip[data-loc]').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.loc === v)));
-    const sel = $('#f-loc'); if (sel && locs.includes(v)) sel.value = v; else if (sel && !$('#f-loc-other').classList.contains('hidden')) sel.value = '__other'; else if (sel) sel.value = '';
+    $('#f-loc').value = locs.includes(v) ? v : (other.classList.contains('hidden') ? '' : '__other');
     $('#fld-loc').classList.remove('invalid');
   };
-  if (state.location && !state.locked) setLoc(state.location);
-  $$('.chip[data-loc]').forEach(c => c.onclick = () => { $('#f-loc-other').classList.add('hidden'); setLoc(c.dataset.loc); });
+  if (state.location) setLoc(state.location);
+  $$('.chip[data-loc]').forEach(c => c.onclick = () => { other.classList.add('hidden'); setLoc(c.dataset.loc); });
   $('#f-loc').onchange = (e) => {
-    const v = e.target.value; const other = $('#f-loc-other');
+    const v = e.target.value;
     if (v === '__other') { other.classList.remove('hidden'); other.focus(); state.location = other.value.trim(); $$('.chip[data-loc]').forEach(c => c.setAttribute('aria-pressed', 'false')); }
     else { other.classList.add('hidden'); setLoc(v); }
   };
-  $('#f-loc-other').oninput = (e) => { state.location = e.target.value.trim(); $('#fld-loc').classList.remove('invalid'); };
-  $('#loc-change').onclick = () => { $('#loc-locked').classList.add('hidden'); $('#loc-pick').classList.remove('hidden'); state.locked = false; setLoc(state.location); };
+  other.oninput = () => { state.location = other.value.trim(); $('#fld-loc').classList.remove('invalid'); };
 
   $$('.tile').forEach(b => b.onclick = () => { state.category = b.dataset.v; $$('.tile').forEach(x => x.setAttribute('aria-checked', String(x === b))); $('#fld-cat').classList.remove('invalid'); });
-  const segId = isIT ? '#f-impact' : '#f-priority';
-  $$(segId + ' button').forEach(b => b.onclick = () => {
-    $$(segId + ' button').forEach(x => x.setAttribute('aria-checked', String(x === b)));
-    if (isIT) state.impact = b.dataset.v; else state.priority = b.dataset.v;
-    $('#fld-prio').classList.remove('invalid');
-  });
-  // Arrow-key support for radio groups (tiles + segmented).
+  $$('#f-priority button').forEach(b => b.onclick = () => { $$('#f-priority button').forEach(x => x.setAttribute('aria-checked', String(x === b))); state.priority = b.dataset.v; });
   $$('[role="radiogroup"]', form).forEach(g => g.addEventListener('keydown', (e) => {
     if (!['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
     const items = $$('[role="radio"]', g); const i = items.indexOf(document.activeElement); if (i < 0) return;
@@ -1403,6 +1349,7 @@ function renderForm(root, type, presetLoc) {
 
   const desc = $('#f-desc'); desc.oninput = () => { $('#desc-count').textContent = desc.value.length + '/1000'; if (desc.value.trim().length >= 5) $('#fld-desc').classList.remove('invalid'); };
 
+  const dropHTML = `${icon('camera', 'lg')}<div style="margin-top:6px"><b>Tap to take or upload a photo</b><br><span class="tiny">Compressed automatically before upload</span></div>`;
   $('#f-photo').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     $('#photo-drop').innerHTML = '<b>Compressing…</b>';
@@ -1412,82 +1359,71 @@ function renderForm(root, type, presetLoc) {
       $('#photo-meta').textContent = `${r.width}×${r.height} · ${Math.round(r.bytes / 1024)} KB (was ${Math.round(r.originalBytes / 1024)} KB)`;
       $('#photo-prev').classList.remove('hidden'); $('#photo-drop').classList.add('hidden');
     } catch (err) { toast(err.message, 'err'); }
-    $('#photo-drop').innerHTML = `${icon('camera', 'lg')}<div style="margin-top:6px"><b>Tap to take or upload a photo</b><br><span class="tiny">Compressed automatically before upload</span></div>`;
+    $('#photo-drop').innerHTML = dropHTML;
   };
   $('#photo-rm').onclick = () => { state.photo = null; $('#f-photo').value = ''; $('#photo-prev').classList.add('hidden'); $('#photo-drop').classList.remove('hidden'); };
 
   const anon = $('#f-anon');
-  if (anon) anon.onchange = () => { state.anonymous = anon.checked; $('#who-fields').classList.toggle('hidden', anon.checked); };
+  anon.onchange = () => { state.anonymous = anon.checked; $('#who-fields').classList.toggle('hidden', anon.checked); };
 
   form.onsubmit = async (e) => {
     e.preventDefault();
     const bad = [];
     if (!state.location) bad.push('#fld-loc');
     if (!state.category) bad.push('#fld-cat');
-    if (isIT && !state.impact) bad.push('#fld-prio');
     if (desc.value.trim().length < 5) bad.push('#fld-desc');
-    let name = $('#f-name') ? $('#f-name').value.trim() : '';
-    let contact = isIT ? $('#f-email').value.trim() : ($('#f-contact') ? $('#f-contact').value.trim() : '');
-    if (isIT && !name) bad.push('#fld-name');
-    if (isIT && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) bad.push('#fld-email');
     $$('.field.invalid', form).forEach(f => f.classList.remove('invalid'));
-    if (bad.length) { bad.forEach(s => $(s).classList.add('invalid')); $(bad[0]).scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    if (bad.length) { bad.forEach(sel => $(sel).classList.add('invalid')); $(bad[0]).scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    let name = $('#f-name').value.trim(), contact = $('#f-contact').value.trim();
     if (state.anonymous) { name = ''; contact = ''; }
     else if (name || contact) { try { localStorage.setItem('officedesk.me', JSON.stringify({ name, contact })); } catch { /* ignore */ } }
 
-    const desk = isIT ? $('#f-desk').value.trim() : '';
     const created = nowIso();
     const ticket = {
-      type, createdAt: created, updatedAt: created,
-      location: desk ? `${state.location} · Desk ${desk}` : state.location,
-      category: state.category, impact: isIT ? state.impact : '',
-      priority: isIT ? IMPACTS.find(i => i.v === state.impact).priority : state.priority,
+      type: typeForCategory(state.category), createdAt: created, updatedAt: created,
+      location: state.location, category: state.category, impact: '', priority: state.priority,
       description: desc.value.trim(), photo: state.photo, reporterName: name, reporterContact: contact, anonymous: !!state.anonymous,
       assignedTo: '', status: 'Open', resolvedAt: null, firstResponseAt: null, notes: [],
-      history: [{ at: created, text: 'Ticket submitted' + (state.locked ? ' via QR code' : '') }]
+      history: [{ at: created, text: 'Ticket submitted' }]
     };
     const btn = $('#f-submit'); btn.disabled = true; btn.innerHTML = 'Submitting…';
     try {
       const saved = await DB.createTicket(ticket);
       dispatchNotifications(saved, App.settings);           // fire-and-forget (fetch keepalive)
-      renderConfirm(root, saved, presetLoc);
+      renderConfirm(root, saved);
     } catch (err) {
       console.warn(err); toast(err.message || 'Please try again.', 'err', 'Could not submit');
-      btn.disabled = false; btn.innerHTML = `${icon('check')} Submit request`;
+      btn.disabled = false; btn.innerHTML = `${icon('check')} Submit`;
     }
   };
 }
 
-function renderConfirm(root, t, presetLoc) {
-  const isIT = t.type === 'it'; const S = App.settings;
-  const statusUrl = `${App.publicBase()}?view=status&id=${encodeURIComponent(t.id)}`;
+function renderConfirm(root, t) {
+  const S = App.settings;
   root.innerHTML = `
-  <main class="form-shell ${isIT ? 'theme-it' : 'theme-fac'}">
+  <main class="form-shell">
     <div class="card confirm">
       <div class="check">${icon('check')}</div>
       <h1 style="font-size:22px">Request received — thank you!</h1>
       <p class="muted" style="margin:6px 0 0">Your ticket number is</p>
       <div class="ticket-id" id="c-id">${esc(t.id)}</div>
-      <button class="btn sm" id="c-copy">${icon('copy')}Copy ticket ID</button>
+      <button class="btn sm" id="c-copy">${icon('copy')}Copy ticket number</button>
       <dl class="kv">
         <dt>Submitted</dt><dd>${fmtDate(t.createdAt)}</dd>
         <dt>Location</dt><dd>${esc(t.location)}</dd>
         <dt>Category</dt><dd>${esc(t.category)}</dd>
-        <dt>${isIT ? 'Impact' : 'Priority'}</dt><dd>${esc(isIT ? t.impact : t.priority)}</dd>
-        <dt>First response</dt><dd>within ~${S.responseHours[t.priority]}h</dd>
-        <dt>Target resolution</dt><dd>within ${S.slaHours[t.priority]}h (${esc(t.priority)} priority SLA)</dd>
+        <dt>Priority</dt><dd>${esc(t.priority)}</dd>
+        <dt>Expected response</dt><dd>within ~${S.responseHours[t.priority]}h</dd>
       </dl>
-      ${isIT ? `<p class="small muted" style="margin:0 0 14px">We'll email <b>${esc(t.reporterContact)}</b> with updates. Track progress any time:</p>` : `<p class="small muted" style="margin:0 0 14px">Save your ticket number to check progress:</p>`}
+      ${t.reporterContact ? `<p class="small muted" style="margin:0 0 14px">We may contact you at <b>${esc(t.reporterContact)}</b> if we need more details.</p>` : ''}
       <div class="stack">
-        <a class="btn lg block ${isIT ? 'violet' : 'teal'}" data-nav href="?view=status&id=${encodeURIComponent(t.id)}">${icon('search')} Check status</a>
-        <a class="btn lg block" data-nav href="?form=${t.type}${presetLoc ? '&location=' + encodeURIComponent(presetLoc) : ''}" id="c-another">Submit another issue</a>
+        <a class="btn lg block primary" href="?" id="c-another">Report another issue</a>
+        <a class="btn block ghost" data-nav href="?view=status&id=${encodeURIComponent(t.id)}">${icon('search')} Check status</a>
       </div>
-      <p class="tiny muted" style="margin-top:14px;word-break:break-all">Status link: ${esc(statusUrl)}</p>
     </div>
   </main>`;
-  $('#c-copy').onclick = async () => { try { await navigator.clipboard.writeText(t.id); toast('Ticket ID copied', 'ok'); } catch { toast('Copy not available — note it down: ' + t.id); } };
-  // "Submit another" must re-render even though the URL is unchanged.
-  $('#c-another').onclick = (e) => { e.preventDefault(); e.stopPropagation(); App.go($('#c-another').getAttribute('href'), true); };
+  $('#c-copy').onclick = async () => { try { await navigator.clipboard.writeText(t.id); toast('Ticket number copied', 'ok'); } catch { toast('Copy not available — note it down: ' + t.id); } };
+  $('#c-another').onclick = (e) => { e.preventDefault(); e.stopPropagation(); App.go('?', true); };
 }
 
 /* =============================================================================
@@ -1506,21 +1442,21 @@ async function renderStatus(root, id) {
       </form>
       <div id="st-out" style="margin-top:18px"></div>
     </div>
-    <p class="small" style="text-align:center;margin-top:16px"><a data-nav href="?form=facility">Report a facility issue</a> · <a data-nav href="?form=it">Report an IT issue</a></p>
+    <p class="small" style="text-align:center;margin-top:16px"><a data-nav href="?">← Report an issue</a></p>
   </main>`;
   $('#st-form').onsubmit = (e) => { e.preventDefault(); const v = $('#st-id').value.trim().toUpperCase(); if (v) { App.setParam({ id: v }); lookup(v); } };
   async function lookup(v) {
     const out = $('#st-out'); out.innerHTML = '<p class="muted">Looking up…</p>';
     let t = null; try { t = await DB.getTicketStatus(v); } catch (e) { out.innerHTML = `<p class="field-err" style="display:block">${esc(e.message)}</p>`; return; }
     if (!t) { out.innerHTML = `<div class="empty" style="padding:24px">${icon('alert', 'lg')}<p>No ticket found with ID <b class="mono">${esc(v)}</b>.</p><p class="tiny">In demo mode, tickets are only visible on the device where they were created.</p></div>`; return; }
-    const steps = ['Open', 'Assigned', 'In Progress', 'Resolved'];
-    const cur = t.status === 'Closed' ? 3 : t.status === 'On Hold' ? 2 : steps.indexOf(t.status);
+    const steps = ['Open', 'In Progress', 'Resolved'];
+    const cur = DONE.has(t.status) ? 2 : (t.status === 'In Progress' || t.status === 'On Hold') ? 1 : 0;
     out.innerHTML = `
       <div class="row" style="margin-bottom:12px"><span class="mono" style="font-size:22px;font-weight:800">${esc(t.id)}</span><span class="pill ${statusCls(t.status)}">${esc(t.status)}</span><span class="pill ${TYPE_META[t.type].cls} nodot">${TYPE_META[t.type].label}</span></div>
-      <div class="seg" aria-label="Progress" style="margin-bottom:16px;grid-auto-columns:1fr">${steps.map((s, i) => `<button type="button" tabindex="-1" aria-checked="${i <= cur}" style="${i <= cur ? 'color:var(--brand)' : ''}">${i < cur || (i === cur && i === 3) ? '✓ ' : ''}${s}</button>`).join('')}</div>
+      <div class="seg" aria-label="Progress" style="margin-bottom:16px;grid-auto-columns:1fr">${steps.map((s, i) => `<button type="button" tabindex="-1" aria-checked="${i <= cur}" style="${i <= cur ? 'color:var(--brand)' : ''}">${i < cur || (i === cur && i === 2) ? '✓ ' : ''}${s}</button>`).join('')}</div>
       <dl class="kv" style="margin-top:0"><dt>Category</dt><dd>${esc(t.category)}</dd><dt>Location</dt><dd>${esc(t.location)}</dd><dt>Priority</dt><dd>${esc(t.priority)}</dd>
         <dt>Submitted</dt><dd>${fmtDate(t.createdAt)}</dd><dt>Last update</dt><dd>${fmtDate(t.updatedAt)} (${ago(t.updatedAt)})</dd>
-        ${t.assignedTo ? `<dt>Handled by</dt><dd>${esc(t.assignedTo)}</dd>` : ''}${t.resolvedAt ? `<dt>Resolved</dt><dd>${fmtDate(t.resolvedAt)}</dd>` : ''}</dl>
+        ${t.resolvedAt ? `<dt>Resolved</dt><dd>${fmtDate(t.resolvedAt)}</dd>` : ''}</dl>
       ${(t.history || []).length ? `<h3 style="font-size:14px;margin:6px 0 10px">Timeline</h3><ul class="timeline">${t.history.slice().reverse().map(h => `<li><div>${esc(h.text)}</div><div class="t-meta">${fmtDate(h.at)}</div></li>`).join('')}</ul>` : ''}`;
   }
   if (id) lookup(id.toUpperCase());
@@ -1581,8 +1517,8 @@ function renderTickets(main) {
     <section class="kpis" id="kpis" aria-label="Ticket summary"></section>
     <section class="card filters no-print" aria-label="Filters">
       <div class="f-search"><label class="lbl" for="flt-q">Search</label><div class="search-wrap">${icon('search')}<input class="input sm" id="flt-q" placeholder="Ticket ID, keyword, employee…" value="${esc(F.q)}"></div></div>
-      <div><label class="lbl" for="flt-type">Form</label><select class="input sm" id="flt-type"><option value="">All forms</option><option value="facility">Facility</option><option value="it">IT</option></select></div>
-      <div><label class="lbl" for="flt-status">Status</label><select class="input sm" id="flt-status"><option value="">All statuses</option><option value="g:active">All active</option><option value="g:open">Open + Assigned</option><option value="g:progress">In Progress + On Hold</option><option value="g:done">Resolved + Closed</option>${STATUSES.map(s => `<option>${s}</option>`).join('')}</select></div>
+      <div><label class="lbl" for="flt-type">Type</label><select class="input sm" id="flt-type"><option value="">All types</option><option value="facility">Facility</option><option value="it">IT</option></select></div>
+      <div><label class="lbl" for="flt-status">Status</label><select class="input sm" id="flt-status"><option value="">All statuses</option><option value="g:active">All active</option><option value="g:open">Open</option><option value="g:progress">In Progress + On Hold</option><option value="g:done">Resolved + Closed</option>${STATUSES.map(s => `<option>${s}</option>`).join('')}</select></div>
       <div><label class="lbl" for="flt-cat">Category</label><select class="input sm" id="flt-cat"><option value="">All categories</option>${allCategories().map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
       <div><label class="lbl" for="flt-prio">Priority</label><select class="input sm" id="flt-prio"><option value="">All priorities</option>${PRIORITIES.map(p => `<option>${p}</option>`).join('')}</select></div>
       <div class="f-daterange"><label class="lbl" for="flt-from">Date range</label><div class="f-dates"><input type="date" class="input sm" id="flt-from" value="${F.from}" aria-label="From date"><input type="date" class="input sm" id="flt-to" value="${F.to}" aria-label="To date"></div></div>
@@ -1647,7 +1583,7 @@ function renderKpis() {
   const k = (id, lbl, val, sub, color, active) => `<button class="card kpi ${active ? 'active' : ''}" data-k="${id}" style="--c:${color}"><div class="k-lbl"><span class="k-dot"></span>${lbl}</div><div class="k-val">${val}</div><div class="k-sub">${sub}</div></button>`;
   el.innerHTML =
     k('all', 'Total tickets', T.length, `${T.filter(t => Date.now() - new Date(t.createdAt) < 7 * DAY).length} in last 7 days`, '#4f46e5', !F.status && !F.overdue) +
-    k('open', 'Open', open, `${T.filter(t => t.status === 'Open').length} unassigned`, '#2563eb', F.status === 'g:open') +
+    k('open', 'Open', open, `${T.filter(t => t.status === 'Open' && Date.now() - new Date(t.createdAt) < DAY).length} new today`, '#2563eb', F.status === 'g:open') +
     k('progress', 'In progress', prog, `${T.filter(t => t.status === 'On Hold').length} on hold`, '#d97706', F.status === 'g:progress') +
     k('done', 'Resolved', done.length, `${pct(done.length, T.length)}% of all tickets`, '#16a34a', F.status === 'g:done') +
     k('sla', 'SLA breached', breached, `${overdueNow} currently overdue`, '#dc2626', F.overdue) +
@@ -1657,11 +1593,6 @@ function renderKpis() {
     if (b.dataset.k === 'sla') { F.overdue = !F.overdue; F.status = ''; } else { F.status = map[b.dataset.k]; F.overdue = false; }
     $('#flt-status').value = F.status; $('#flt-overdue').checked = F.overdue; renderTicketsBody();
   });
-}
-
-function staffOptions(cur) {
-  const list = App.settings.staff.slice(); if (cur && !list.includes(cur)) list.unshift(cur);
-  return `<option value="">— Unassigned —</option>` + list.map(s => `<option ${s === cur ? 'selected' : ''}>${esc(s)}</option>`).join('');
 }
 
 function renderTicketsBody() {
@@ -1677,8 +1608,8 @@ function renderTicketsBody() {
   wrap.innerHTML = list.length ? `
     <table class="grid"><thead><tr>
       <th scope="col" style="width:34px"><input type="checkbox" id="sel-all" aria-label="Select all visible" ${allSel ? 'checked' : ''}></th>
-      ${th('id', 'Ticket')}${th('', 'Form')}${th('createdAt', 'Date / time')}${th('location', 'Location')}${th('category', 'Category')}${th('priority', 'Priority')}
-      ${th('', 'Description')}${th('', 'Photo')}${th('', 'Reporter')}${th('assignedTo', 'Assigned to')}${th('status', 'Status')}${th('', 'Admin notes')}${th('', '')}
+      ${th('id', 'Ticket')}${th('', 'Type')}${th('createdAt', 'Date / time')}${th('location', 'Location')}${th('category', 'Category')}${th('priority', 'Priority')}
+      ${th('', 'Description')}${th('', 'Photo')}${th('', 'Reporter')}${th('status', 'Status')}${th('', 'Admin notes')}${th('', '')}
     </tr></thead><tbody>
     ${list.map(t => {
       const lastNote = (t.notes || []).slice(-1)[0];
@@ -1686,7 +1617,7 @@ function renderTicketsBody() {
       return `<tr data-id="${esc(t.id)}" class="${App.selected.has(t.id) ? 'sel' : ''} ${App.flashIds.has(t.id) ? 'flash' : ''}">
         <td data-label="Select" class="cb-cell"><input type="checkbox" class="sel-one" aria-label="Select ${esc(t.id)}" ${App.selected.has(t.id) ? 'checked' : ''}></td>
         <td data-label="Ticket"><a href="#" class="tid" data-open="${esc(t.id)}">${esc(t.id)}</a>${App.unread.includes(t.id) ? ' <span class="pill s-open nodot" style="font-size:10px">NEW</span>' : ''}${od ? '<div style="margin-top:4px"><span class="pill overdue nodot" title="Past SLA target">Overdue</span></div>' : ''}</td>
-        <td data-label="Form"><span class="pill ${TYPE_META[t.type].cls} nodot">${TYPE_META[t.type].label}</span></td>
+        <td data-label="Type"><span class="pill ${TYPE_META[t.type].cls} nodot">${TYPE_META[t.type].label}</span></td>
         <td data-label="Date / time" style="white-space:nowrap">${fmtDate(t.createdAt)}<div class="tiny muted">${ago(t.createdAt)}</div></td>
         <td data-label="Location">${esc(t.location)}</td>
         <td data-label="Category">${esc(t.category)}${t.impact ? `<div class="tiny muted">${esc(t.impact)}</div>` : ''}</td>
@@ -1694,7 +1625,6 @@ function renderTicketsBody() {
         <td data-label="Description"><div class="desc" title="${esc(t.description)}">${esc(t.description)}</div></td>
         <td data-label="Photo">${t.photo ? `<button class="thumb-btn" data-photo="${esc(t.id)}" aria-label="Open photo for ${esc(t.id)}"><img class="thumb" src="${esc(t.photo)}" alt="" loading="lazy"></button>` : '<span class="muted">—</span>'}</td>
         <td data-label="Reporter">${t.anonymous || (!t.reporterName && !t.reporterContact) ? '<span class="muted">Anonymous</span>' : `${esc(t.reporterName || '—')}<div class="tiny muted">${esc(t.reporterContact || '')}</div>`}</td>
-        <td data-label="Assigned to"><select class="inline-sel" data-act="assign" aria-label="Assignee for ${esc(t.id)}">${staffOptions(t.assignedTo)}</select></td>
         <td data-label="Status"><select class="inline-sel ${statusCls(t.status)}" data-act="status" aria-label="Status for ${esc(t.id)}" style="font-weight:700">${STATUSES.map(s => `<option ${s === t.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
           ${t.resolvedAt ? `<div class="tiny muted" style="margin-top:4px">in ${fmtDur(resolutionMs(t))}</div>` : ''}</td>
         <td data-label="Admin notes"><div class="note-cell">${lastNote ? esc(lastNote.text) : '<span class="muted">No notes</span>'}</div><button class="btn sm ghost" data-open="${esc(t.id)}" style="padding:3px 6px;margin-top:2px">${(t.notes || []).length ? `View all (${t.notes.length})` : '+ Add note'}</button></td>
@@ -1719,7 +1649,6 @@ function renderTicketsBody() {
     if (e.target.classList.contains('sel-one')) { e.target.checked ? App.selected.add(id) : App.selected.delete(id); tr.classList.toggle('sel', e.target.checked); return renderBulkbar(); }
     const act = e.target.dataset.act; const v = e.target.value;
     if (act === 'status') await App.patchTicket(id, { status: v });
-    if (act === 'assign') await App.patchTicket(id, { assignedTo: v });
     if (act === 'priority') await App.patchTicket(id, { priority: v });
     toast(`${id} updated`, 'ok', '', 1800);
     renderTicketsBody();
@@ -1732,13 +1661,11 @@ function renderBulkbar() {
   if (!n) { bar.innerHTML = ''; return; }
   bar.innerHTML = `<div class="bulkbar"><b>${n} selected</b>
     <select class="inline-sel" id="bulk-status" aria-label="Set status for selected"><option value="">Set status…</option>${STATUSES.map(s => `<option>${s}</option>`).join('')}</select>
-    <select class="inline-sel" id="bulk-assign" aria-label="Assign selected"><option value="">Assign to…</option>${App.settings.staff.map(s => `<option>${esc(s)}</option>`).join('')}<option value="__none">— Unassign —</option></select>
     <button class="btn sm" id="bulk-export">${icon('download')}Export selected</button>
     <button class="btn sm danger" id="bulk-del">${icon('trash')}Delete</button>
     <span class="spacer"></span><button class="btn sm ghost" id="bulk-clear">Clear selection</button></div>`;
   const ids = [...App.selected];
   $('#bulk-status').onchange = async (e) => { if (!e.target.value) return; for (const id of ids) await App.patchTicket(id, { status: e.target.value }); toast(`${ids.length} tickets → ${e.target.value}`, 'ok'); renderTicketsBody(); };
-  $('#bulk-assign').onchange = async (e) => { if (!e.target.value) return; const v = e.target.value === '__none' ? '' : e.target.value; for (const id of ids) await App.patchTicket(id, { assignedTo: v }); toast(`${ids.length} tickets assigned`, 'ok'); renderTicketsBody(); };
   $('#bulk-export').onclick = () => exportCSV(App.tickets.filter(t => App.selected.has(t.id)), 'selected');
   $('#bulk-del').onclick = async () => {
     if (!await confirmDialog(`Permanently delete ${ids.length} ticket(s)? This cannot be undone.`, 'Delete')) return;
@@ -1752,10 +1679,10 @@ function renderBulkbar() {
 function exportCSV(list, label) {
   if (!list.length) return toast('Nothing to export', 'err');
   const cols = [
-    ['Ticket ID', t => t.id], ['Form Type', t => TYPE_META[t.type].label], ['Created', t => fmtDate(t.createdAt)], ['Location', t => t.location],
+    ['Ticket ID', t => t.id], ['Type', t => TYPE_META[t.type].label], ['Created', t => fmtDate(t.createdAt)], ['Location', t => t.location],
     ['Category', t => t.category], ['Priority', t => t.priority], ['Impact', t => t.impact || ''], ['Description', t => t.description],
     ['Reporter Name', t => t.anonymous ? 'Anonymous' : t.reporterName], ['Reporter Contact', t => t.anonymous ? '' : t.reporterContact],
-    ['Assigned To', t => t.assignedTo], ['Status', t => t.status], ['First Response', t => fmtDate(t.firstResponseAt)], ['Resolved At', t => t.resolvedAt ? fmtDate(t.resolvedAt) : ''],
+    ['Status', t => t.status], ['First Response', t => fmtDate(t.firstResponseAt)], ['Resolved At', t => t.resolvedAt ? fmtDate(t.resolvedAt) : ''],
     ['Resolution Hours', t => t.resolvedAt ? (resolutionMs(t) / HOUR).toFixed(1) : ''], ['SLA Due', t => fmtDate(new Date(slaDue(t)).toISOString())],
     ['SLA Breached', t => breachedSla(t) ? 'Yes' : 'No'], ['Has Photo', t => t.photo ? 'Yes' : 'No'],
     ['Admin Notes', t => (t.notes || []).map(n => `[${fmtDate(n.at)}] ${n.text}`).join(' | ')]
@@ -1778,7 +1705,6 @@ function openTicketModal(t) {
     <div class="modal-body">
       <div class="grid2" style="margin-bottom:14px">
         <div><label class="lbl" for="m-status">Status</label><select class="input" id="m-status">${STATUSES.map(s => `<option ${s === t.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
-        <div><label class="lbl" for="m-assign">Assigned to</label><select class="input" id="m-assign">${staffOptions(t.assignedTo)}</select></div>
         <div><label class="lbl" for="m-prio">Priority</label><select class="input" id="m-prio">${PRIORITIES.map(p => `<option ${p === t.priority ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
         <div><span class="lbl">SLA target</span><div style="padding-top:10px;font-weight:600">${fmtDate(new Date(slaDue(t)).toISOString())} ${breachedSla(t) ? '<span class="pill p-high nodot">Breached</span>' : '<span class="pill p-low nodot">On track</span>'}</div></div>
       </div>
@@ -1800,7 +1726,6 @@ function openTicketModal(t) {
     { label: 'Ticket ' + t.id, onClose: () => renderTicketsBody() });
   const el = m.el;
   $('#m-status', el).onchange = async (e) => { await App.patchTicket(t.id, { status: e.target.value }); toast('Status updated', 'ok', '', 1500); };
-  $('#m-assign', el).onchange = async (e) => { await App.patchTicket(t.id, { assignedTo: e.target.value }); $('#m-status', el).value = t.status; toast('Assignee updated', 'ok', '', 1500); };
   $('#m-prio', el).onchange = async (e) => { await App.patchTicket(t.id, { priority: e.target.value }); toast('Priority updated', 'ok', '', 1500); };
   const ph = $('#m-photo', el); if (ph) ph.onclick = () => lightbox(t.photo, t.id);
   $('#m-addnote', el).onclick = async () => {
@@ -1820,7 +1745,7 @@ function openTicketModal(t) {
 /* =============================================================================
    13. QR CODE STUDIO
    ============================================================================= */
-function qrUrl(form, loc) { return `${App.publicBase()}?form=${form}${loc ? '&location=' + encodeURIComponent(loc).replace(/%20/g, '+') : ''}`; }
+function qrUrl() { return App.publicBase(); }
 async function drawQR(canvas, text, px = 840) {
   const qrcode = await loadScript(LIBS.qr, 'qrcode');
   if (qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs['UTF-8']) qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
@@ -1831,60 +1756,50 @@ async function drawQR(canvas, text, px = 840) {
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
   return canvas;
 }
+const POSTER_COLORS = { col: '#4f46e5', col2: '#818cf8', soft: '#eef0ff' };
 function posterHTML(o) {
-  const isIT = o.form === 'it', col = isIT ? '#7c3aed' : '#0d9488', soft = isIT ? '#f1ebff' : '#e6f7f4';
-  return `<div class="poster"><div class="p-band" style="background:linear-gradient(90deg,${col},${isIT ? '#a78bfa' : '#5eead4'})"></div>
-    <div class="p-org">${esc(App.settings.orgName)} · ${isIT ? 'IT Help Desk' : 'Facilities'}</div>
+  const { col, col2, soft } = POSTER_COLORS;
+  return `<div class="poster"><div class="p-band" style="background:linear-gradient(90deg,${col},${col2})"></div>
+    <div class="p-org">${esc(App.settings.orgName)} · Office Help Desk</div>
     <div class="p-head">${esc(o.headline)}</div><div class="p-sub">${esc(o.sub)}</div>
     <div class="p-qr" style="border-color:${col}33"><canvas data-qr="${esc(o.url)}" aria-label="QR code for ${esc(o.url)}"></canvas></div>
-    ${o.location ? `<div class="p-loc" style="background:${soft};color:${col}">📍 ${esc(o.location)}</div>` : ''}
+    <div class="p-loc" style="background:${soft};color:${col}">Facility · Pantry · Cleaning · IT</div>
     <div class="p-steps"><span><b>1</b>Scan</span><span><b>2</b>Pick issue</span><span><b>3</b>Submit</span><span><b>⏱</b>&lt; 30 sec</span></div></div>`;
 }
 async function hydrateQRs(scope) { for (const cv of $$('canvas[data-qr]', scope)) await drawQR(cv, cv.dataset.qr, 840); }
 
 function renderQR(main) {
-  const Q = App.qr, S = App.settings;
-  const defaults = { facility: ['Facility issue? Scan me!', 'Report pantry, cleaning, AC, plumbing or furniture problems'], it: ['IT trouble? Scan me!', 'Report Wi-Fi, printer, laptop, projector or access card issues'] };
-  if (!Q.headline) { Q.headline = defaults[Q.form][0]; Q.sub = defaults[Q.form][1]; }
+  const Q = App.qr;
+  if (!Q.headline) { Q.headline = 'Something not working? Scan me!'; Q.sub = 'Report pantry, cleaning, AC, furniture, Wi-Fi, printer or any other office issue'; }
   const localUrl = /^(file:|http:\/\/(localhost|127\.|192\.168\.|10\.))/.test(App.publicBase());
   main.innerHTML = `
-    <div class="page-head"><div><h1>QR Code Studio</h1><p>Generate a scannable poster for any zone. Each QR pre-selects the form and location.</p></div></div>
-    ${localUrl ? `<div class="demo-hint" style="margin-bottom:16px">${icon('alert')} QR codes currently point to <b>${esc(App.publicBase())}</b>, which phones can't reach. Host the app (see README) and set <b>Public app URL</b> in Settings.</div>` : ''}
+    <div class="page-head"><div><h1>QR Code Studio</h1><p>One QR code for the whole office. It opens the report form on any phone.</p></div></div>
+    ${localUrl ? `<div class="demo-hint" style="margin-bottom:16px">${icon('alert')} The QR code currently points to <b>${esc(App.publicBase())}</b>, which phones can't reach. Set <b>Public app URL</b> in Settings.</div>` : ''}
     <div class="qr-layout">
       <section class="card pad no-print">
-        <div class="field"><span class="lbl">Form</span><div class="seg" role="radiogroup" aria-label="Form" id="qr-form">
-          <button type="button" role="radio" aria-checked="${Q.form === 'facility'}" data-v="facility">Form A · Facility</button><button type="button" role="radio" aria-checked="${Q.form === 'it'}" data-v="it">Form B · IT</button></div></div>
-        <div class="field"><label class="lbl" for="qr-loc">Location / zone</label><select class="input" id="qr-loc"><option value="">No preset (employee picks)</option>${(Q.form === 'it' ? S.itLocations : S.facilityLocations).map(l => `<option ${l === Q.location ? 'selected' : ''}>${esc(l)}</option>`).join('')}<option value="__custom" ${Q.location === '__custom' ? 'selected' : ''}>Custom…</option></select>
-          <input class="input ${Q.location === '__custom' ? '' : 'hidden'}" id="qr-custom" style="margin-top:8px" placeholder="e.g. Cafeteria – Floor 5" value="${esc(Q.custom)}"></div>
         <div class="field"><label class="lbl" for="qr-head">Poster headline</label><input class="input" id="qr-head" maxlength="60" value="${esc(Q.headline)}"></div>
         <div class="field"><label class="lbl" for="qr-sub">Sub-headline</label><input class="input" id="qr-sub" maxlength="100" value="${esc(Q.sub)}"></div>
-        <div class="field"><span class="lbl">Encoded link</span><div class="row" style="flex-wrap:nowrap"><input class="input sm mono" id="qr-url" readonly aria-label="Encoded link"><button class="btn sm" id="qr-copy" aria-label="Copy link">${icon('copy')}</button><a class="btn sm" id="qr-open" target="_blank" rel="noopener" aria-label="Open form in new tab">${icon('arrowR')}</a></div></div>
+        <div class="field"><span class="lbl">Link inside the QR code</span><div class="row" style="flex-wrap:nowrap"><input class="input sm mono" id="qr-url" readonly aria-label="Encoded link"><button class="btn sm" id="qr-copy" aria-label="Copy link">${icon('copy')}</button><a class="btn sm" id="qr-open" target="_blank" rel="noopener" aria-label="Open form in new tab">${icon('arrowR')}</a></div></div>
         <div class="stack" style="gap:10px">
           <button class="btn primary block" id="qr-png">${icon('download')}Download poster PNG</button>
           <div class="row" style="flex-wrap:nowrap"><button class="btn block" id="qr-only">${icon('qr')}QR only PNG</button><button class="btn block" id="qr-print">${icon('print')}Print poster</button></div>
-          <button class="btn ghost block" id="qr-all">${icon('print')}Print posters for all ${Q.form === 'it' ? 'IT' : 'facility'} zones</button>
         </div>
+        <p class="hint" style="margin-top:14px">Print as many copies as you like and stick them in every area — they all open the same form.</p>
       </section>
       <section class="poster-stage" id="qr-stage" aria-label="Poster preview"></section>
     </div>`;
-  const locVal = () => Q.location === '__custom' ? Q.custom.trim() : Q.location;
+  const opts = () => ({ headline: Q.headline, sub: Q.sub, url: qrUrl() });
   const refresh = async () => {
-    const url = qrUrl(Q.form, locVal());
-    $('#qr-url').value = url; $('#qr-open').href = url;
-    $('#qr-stage').innerHTML = posterHTML({ form: Q.form, headline: Q.headline, sub: Q.sub, location: locVal(), url });
+    $('#qr-url').value = qrUrl(); $('#qr-open').href = qrUrl();
+    $('#qr-stage').innerHTML = posterHTML(opts());
     try { await hydrateQRs($('#qr-stage')); } catch (e) { $('#qr-stage').innerHTML = `<div class="empty">${icon('alert', 'lg')}<p>${esc(e.message)}</p></div>`; }
   };
-  $$('#qr-form button').forEach(b => b.onclick = () => { if (Q.form === b.dataset.v) return; Q.form = b.dataset.v; Q.location = ''; Q.headline = defaults[Q.form][0]; Q.sub = defaults[Q.form][1]; renderQR(main); });
-  $('#qr-loc').onchange = (e) => { Q.location = e.target.value; $('#qr-custom').classList.toggle('hidden', Q.location !== '__custom'); if (Q.location === '__custom') $('#qr-custom').focus(); refresh(); };
-  $('#qr-custom').oninput = debounce((e) => { Q.custom = e.target.value; refresh(); }, 250);
   $('#qr-head').oninput = debounce((e) => { Q.headline = e.target.value; refresh(); }, 200);
   $('#qr-sub').oninput = debounce((e) => { Q.sub = e.target.value; refresh(); }, 200);
-  $('#qr-copy').onclick = async () => { try { await navigator.clipboard.writeText($('#qr-url').value); toast('Link copied', 'ok'); } catch { toast($('#qr-url').value); } };
-  const slug = () => (Q.form + '-' + (locVal() || 'general')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  $('#qr-only').onclick = async () => { const cv = await drawQR(document.createElement('canvas'), qrUrl(Q.form, locVal()), 1200); cv.toBlob(b => downloadBlob(b, `qr-${slug()}.png`)); };
-  $('#qr-png').onclick = async () => { const cv = await posterCanvas({ form: Q.form, headline: Q.headline, sub: Q.sub, location: locVal(), url: qrUrl(Q.form, locVal()) }); cv.toBlob(b => downloadBlob(b, `poster-${slug()}.png`)); };
-  $('#qr-print').onclick = () => printPosters([{ form: Q.form, headline: Q.headline, sub: Q.sub, location: locVal(), url: qrUrl(Q.form, locVal()) }]);
-  $('#qr-all').onclick = () => printPosters((Q.form === 'it' ? S.itLocations : S.facilityLocations).map(l => ({ form: Q.form, headline: Q.headline, sub: Q.sub, location: l, url: qrUrl(Q.form, l) })));
+  $('#qr-copy').onclick = async () => { try { await navigator.clipboard.writeText(qrUrl()); toast('Link copied', 'ok'); } catch { toast(qrUrl()); } };
+  $('#qr-only').onclick = async () => { const cv = await drawQR(document.createElement('canvas'), qrUrl(), 1200); cv.toBlob(b => downloadBlob(b, 'officedesk-qr.png')); };
+  $('#qr-png').onclick = async () => { const cv = await posterCanvas(opts()); cv.toBlob(b => downloadBlob(b, 'officedesk-poster.png')); };
+  $('#qr-print').onclick = () => printPosters([opts()]);
   refresh();
 }
 async function printPosters(list) {
@@ -1900,12 +1815,12 @@ async function printPosters(list) {
 /* Render a full A4 poster (1240×1754 = A4 @150dpi) to a canvas for PNG download. */
 async function posterCanvas(o) {
   const W = 1240, H = 1754, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d'); const isIT = o.form === 'it'; const col = isIT ? '#7c3aed' : '#0d9488', soft = isIT ? '#f1ebff' : '#e6f7f4';
+  const ctx = cv.getContext('2d'); const { col, col2, soft } = POSTER_COLORS;
   const font = (w, s) => `${w} ${s}px -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
-  const g = ctx.createLinearGradient(0, 0, W, 0); g.addColorStop(0, col); g.addColorStop(1, isIT ? '#a78bfa' : '#5eead4'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 34);
+  const g = ctx.createLinearGradient(0, 0, W, 0); g.addColorStop(0, col); g.addColorStop(1, col2); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 34);
   ctx.textAlign = 'center'; ctx.fillStyle = '#7d86a1'; ctx.font = font(800, 30);
-  ctx.fillText(`${App.settings.orgName} · ${isIT ? 'IT HELP DESK' : 'FACILITIES'}`.toUpperCase(), W / 2, 130);
+  ctx.fillText(`${App.settings.orgName} · Office Help Desk`.toUpperCase(), W / 2, 130);
   const wrap = (text, y, size, weight, color, maxW, lh) => {
     ctx.font = font(weight, size); ctx.fillStyle = color; const words = String(text).split(' '); let line = '', lines = [];
     words.forEach(w => { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }); if (line) lines.push(line);
@@ -1917,10 +1832,9 @@ async function posterCanvas(o) {
   ctx.strokeStyle = col + '55'; ctx.lineWidth = 6; roundRect(ctx, qx - 30, qy - 30, qrSize + 60, qrSize + 60, 40); ctx.stroke();
   const q = await drawQR(document.createElement('canvas'), o.url, qrSize); ctx.imageSmoothingEnabled = false; ctx.drawImage(q, qx, qy, qrSize, qrSize);
   let ly = qy + qrSize + 110;
-  if (o.location) {
-    ctx.font = font(800, 46); const tw = ctx.measureText('📍 ' + o.location).width + 90;
-    ctx.fillStyle = soft; roundRect(ctx, (W - tw) / 2, ly - 60, tw, 92, 46); ctx.fill(); ctx.fillStyle = col; ctx.fillText('📍 ' + o.location, W / 2, ly + 2); ly += 90;
-  }
+  { const tag = 'Facility · Pantry · Cleaning · IT';
+    ctx.font = font(800, 42); const tw = ctx.measureText(tag).width + 90;
+    ctx.fillStyle = soft; roundRect(ctx, (W - tw) / 2, ly - 60, tw, 92, 46); ctx.fill(); ctx.fillStyle = col; ctx.fillText(tag, W / 2, ly + 2); }
   ctx.fillStyle = '#7d86a1'; ctx.font = font(650, 32);
   ['1  Scan', '2  Pick issue', '3  Submit', '⏱  < 30 seconds'].forEach((s, i) => ctx.fillText(s, W / 2 + (i - 1.5) * 280, H - 90));
   return cv;
@@ -1939,7 +1853,7 @@ function renderSettings(main) {
   const list = (path, label, hint) => `<div class="field"><label class="lbl" for="s-${path}">${label}</label><textarea class="input" id="s-${path}" data-path="${path}" data-list="1" style="min-height:150px">${esc(getPath(S, path).join('\n'))}</textarea><div class="hint">${hint}</div></div>`;
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
   main.innerHTML = `
-    <div class="page-head"><div><h1>Settings</h1><p>Notifications, zones, staff, SLA targets and data. Saved ${local ? 'in this browser' : 'to ' + DB.label}.</p></div><div class="spacer"></div>
+    <div class="page-head"><div><h1>Settings</h1><p>Notifications, locations, SLA targets and data. Saved ${local ? 'in this browser' : 'to ' + DB.label}.</p></div><div class="spacer"></div>
       <button class="btn" id="s-test">${icon('bell')}Send test notification</button><button class="btn primary" id="s-save">${icon('check')}Save settings</button></div>
     <div class="settings-grid">
       <section class="card pad">
@@ -1973,12 +1887,8 @@ function renderSettings(main) {
         <div class="grid2" style="grid-template-columns:repeat(3,1fr)">${PRIORITIES.map(p => `<div class="field"><label class="lbl tiny" for="s-responseHours.${p}">${p}</label><input class="input" type="number" min="1" max="240" id="s-responseHours.${p}" data-path="responseHours.${p}" data-num="1" value="${S.responseHours[p]}"></div>`).join('')}</div>
       </section>
       <section class="card pad">
-        <div class="section-h"><span class="ico">${icon('pin')}</span><div><h3>Zones &amp; locations</h3><div class="card-sub">One per line. The first 6 become quick-select chips on the forms.</div></div></div>
-        <div class="grid2">${list('facilityLocations', 'Form A · Facility zones', '')}${list('itLocations', 'Form B · IT locations', '')}</div>
-      </section>
-      <section class="card pad">
-        <div class="section-h"><span class="ico">${icon('users')}</span><div><h3>Staff &amp; vendors</h3><div class="card-sub">People tickets can be assigned to.</div></div></div>
-        ${list('staff', 'Assignees (one per line)', '')}
+        <div class="section-h"><span class="ico">${icon('pin')}</span><div><h3>Locations</h3><div class="card-sub">One per line. The first 6 become quick-tap buttons on the form; the rest appear in the dropdown.</div></div></div>
+        ${list('locations', 'Locations shown on the form', 'Rename rooms here any time (e.g. "Meeting Room 1" → "Everest"). Then click Save settings.')}
       </section>
       <section class="card pad">
         <div class="section-h"><span class="ico">${icon('lock')}</span><div><h3>Admin account</h3><div class="card-sub">${local ? 'Local demo sign-in. Leave password blank to keep it.' : 'Admins are managed in your ' + DB.name + ' Auth dashboard.'}</div></div></div>
@@ -2023,7 +1933,7 @@ function renderSettings(main) {
     if (s.notify.emailjs.enabled && (!s.notify.emailjs.serviceId || !s.notify.emailjs.templateId || !s.notify.emailjs.publicKey)) return 'EmailJS needs Service ID, Template ID and Public Key.';
     if (s.notify.webhook.enabled && !/^https:\/\//.test(s.notify.webhook.url)) return 'Webhook URL must start with https://';
     if (s.appUrl && !/^https?:\/\//.test(s.appUrl)) return 'Public app URL must start with https://';
-    if (!s.facilityLocations.length || !s.itLocations.length) return 'Add at least one location for each form.';
+    if (!s.locations.length) return 'Add at least one location.';
     return '';
   };
   $('#s-save').onclick = async () => {
@@ -2209,7 +2119,7 @@ async function drawExecCharts({ cur, R, cats, zones, slaPct }) {
       { label: 'Facility', data: mCount('facility'), backgroundColor: '#14b8a6', borderRadius: 6 }, { label: 'IT', data: mCount('it'), backgroundColor: '#8b5cf6', borderRadius: 6 }] },
     options: { maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { precision: 0 }, grid }, x: { grid: { display: false } } } } });
 
-  const sColors = { 'Open': '#2563eb', 'Assigned': '#7c3aed', 'In Progress': '#d97706', 'On Hold': '#94a3b8', 'Resolved': '#16a34a', 'Closed': '#334155' };
+  const sColors = { 'Open': '#2563eb', 'In Progress': '#d97706', 'On Hold': '#94a3b8', 'Resolved': '#16a34a', 'Closed': '#334155' };
   const st = STATUSES.map(s => [s, cur.filter(t => t.status === s).length]).filter(x => x[1]);
   mk('c-status', { type: 'doughnut', data: { labels: st.map(s => s[0]), datasets: [{ data: st.map(s => s[1]), backgroundColor: st.map(s => sColors[s[0]]), borderColor: '#fff', borderWidth: 3 }] },
     options: { maintainAspectRatio: false, cutout: '58%', plugins: { legend: { position: window.innerWidth < 640 ? 'bottom' : 'right' } } } });
