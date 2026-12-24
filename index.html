@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#27ae60">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Apply the saved theme before the page paints (avoids a white flash in dark mode).
+  (function () { try { var p = localStorage.getItem('officedesk.theme') || 'auto';
+    var d = p === 'dark' || (p === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'); } catch (e) {} })();
+</script>
 <title>Switchon · Help Desk</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2327ae60'/%3E%3Cpath d='M18 34l9 9 19-21' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <!--
@@ -357,6 +364,65 @@ td .tid{font-family:var(--mono);font-weight:800;color:var(--ink);white-space:now
   body.print-poster #print-root .poster .p-loc{font-size:20px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+/* ---------- Dark theme (screen only — print always uses the light theme) ---------- */
+:root{--soft-bg:#f7f8fc}
+@media screen{
+html[data-theme="dark"]{color-scheme:dark;
+  --bg:#0e1210;--card:#171c19;--ink:#e9eeea;--ink2:#b3bdb6;--ink3:#7f8b84;--line:#252c28;--line2:#343d38;--soft-bg:#121714;
+  --brand-soft:#173323;--fac-soft:#123029;--it-soft:#261c3d;--ok-soft:#14301f;--warn-soft:#352813;--bad-soft:#3a1a1a;--info-soft:#172540;--mute-soft:#232a27;
+  --sh-1:0 1px 2px rgba(0,0,0,.45);--sh-2:0 1px 0 rgba(255,255,255,.035) inset,0 10px 26px -10px rgba(0,0,0,.7);--sh-3:0 1px 0 rgba(255,255,255,.05) inset,0 24px 50px -12px rgba(0,0,0,.8)}
+html[data-theme="dark"] body{background:radial-gradient(1200px 600px at 10% -10%,rgba(39,174,96,.13) 0,transparent 60%),radial-gradient(900px 500px at 110% 10%,rgba(39,174,96,.06) 0,transparent 55%),var(--bg)}
+html[data-theme="dark"] .card{border-color:rgba(255,255,255,.045)}
+html[data-theme="dark"] .btn{--b1:#232a26;--b2:#1b211e;--bc:#353f39;--bt:var(--ink);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 2px 0 rgba(0,0,0,.4),0 6px 14px -6px rgba(0,0,0,.6)}
+html[data-theme="dark"] .btn.primary{--b1:#34c472;--b2:#1f8f4e;--bc:#1f8f4e;--bt:#fff;box-shadow:0 1px 0 rgba(255,255,255,.25) inset,0 3px 0 #135a31,0 8px 18px -6px rgba(39,174,96,.45)}
+html[data-theme="dark"] .btn.danger{--b1:#2a1818;--b2:#221313;--bc:#5a2b2b;--bt:#ff8f8f}
+html[data-theme="dark"] .btn.ghost{background:transparent;border-color:transparent;box-shadow:none;color:var(--ink2)}
+html[data-theme="dark"] .btn.ghost:hover{background:rgba(255,255,255,.06)}
+html[data-theme="dark"] .input,html[data-theme="dark"] .inline-sel{background-color:#111512;border-color:var(--line2);box-shadow:none}
+html[data-theme="dark"] .switch .track{background:#3a443e}
+html[data-theme="dark"] .chip{background:linear-gradient(180deg,#202723,#1a1f1c);border-color:var(--line2);color:var(--ink2);box-shadow:0 2px 0 rgba(0,0,0,.35)}
+html[data-theme="dark"] .chip[aria-pressed="true"]{background:linear-gradient(180deg,#34c472,#27ae60);color:#fff;border-color:#1f8f4e;box-shadow:0 2px 0 #17703c,0 6px 14px -6px rgba(39,174,96,.6)}
+html[data-theme="dark"] .tile{background:linear-gradient(180deg,#202723,#191e1b);border-color:var(--line2);color:var(--ink2);box-shadow:0 3px 0 rgba(0,0,0,.4),0 8px 16px -10px rgba(0,0,0,.6)}
+html[data-theme="dark"] .tile[aria-checked="true"]{background:linear-gradient(180deg,#1d2621,#173323);border-color:#27ae60;color:#7fe3a9;box-shadow:0 0 0 3px rgba(39,174,96,.22),0 3px 0 #27ae60}
+html[data-theme="dark"] .tile[aria-checked="true"] .icon{color:#34c472}
+html[data-theme="dark"] .seg,html[data-theme="dark"] .nav{background:#111512;box-shadow:0 1px 3px rgba(0,0,0,.5) inset}
+html[data-theme="dark"] .seg button[aria-checked="true"],html[data-theme="dark"] .nav [aria-current="page"]{background:#2a332e;box-shadow:0 2px 6px rgba(0,0,0,.45)}
+html[data-theme="dark"] .topbar{background:rgba(14,18,16,.82);border-bottom-color:var(--line)}
+html[data-theme="dark"] .photo-drop,html[data-theme="dark"] .kv{background:#111512;border-color:var(--line2)}
+html[data-theme="dark"] .photo-prev{background:var(--card);border-color:var(--line2)}
+html[data-theme="dark"] .submit-bar{background:linear-gradient(180deg,rgba(14,18,16,0),var(--bg) 35%)}
+html[data-theme="dark"] table.grid th{background:#1b211e}
+html[data-theme="dark"] table.grid td{background:var(--card)}
+html[data-theme="dark"] table.grid tr:hover td{background:#1d2420}
+html[data-theme="dark"] table.grid tr.sel td{background:#173323}
+html[data-theme="dark"] table.grid tr.flash td{animation:flashdark 2.4s ease}
+@keyframes flashdark{0%,30%{background:#3a3415}100%{background:#171c19}}
+html[data-theme="dark"] .bulkbar{background:#173323;border-color:#24563a}
+html[data-theme="dark"] .modal,html[data-theme="dark"] .modal-head,html[data-theme="dark"] .dropdown{background:var(--card)}
+html[data-theme="dark"] .modal-foot{background:#141916}
+html[data-theme="dark"] .notif:hover{background:#1d2420}
+html[data-theme="dark"] .notif.unread{background:#173323}
+html[data-theme="dark"] .timeline li::before{background:var(--card)}
+html[data-theme="dark"] .poster-stage{background:repeating-linear-gradient(45deg,#151a17,#151a17 10px,#111512 10px,#111512 20px)}
+html[data-theme="dark"] .poster{--ink:#151a2d;--ink2:#4b5470;--ink3:#7d86a1;--line:#e3e7f0;color:var(--ink)}
+html[data-theme="dark"] .demo-hint{background:#352813;border-color:#5a4317;color:#f5d08a}
+html[data-theme="dark"] .pill{border-color:rgba(255,255,255,.07)}
+html[data-theme="dark"] .s-open{background:#172540;color:#8fb4ff}
+html[data-theme="dark"] .s-assigned{background:#261c3d;color:#c4a5ff}
+html[data-theme="dark"] .s-progress,html[data-theme="dark"] .p-med{background:#352813;color:#fbbf5a}
+html[data-theme="dark"] .s-hold{background:#232a27;color:#a8b3ad}
+html[data-theme="dark"] .s-resolved,html[data-theme="dark"] .p-low{background:#14301f;color:#6ee7a0}
+html[data-theme="dark"] .s-closed{background:#262d29;color:#c3ccc6}
+html[data-theme="dark"] .p-high{background:#3a1a1a;color:#ff8f8f}
+html[data-theme="dark"] .t-fac{background:#123029;color:#5eead4}
+html[data-theme="dark"] .t-it{background:#261c3d;color:#c4a5ff}
+html[data-theme="dark"] .overdue{background:#dc2626;color:#fff}
+html[data-theme="dark"] .thumb{border-color:var(--line2)}
+}
+/* Theme toggle button on the employee form header */
+.hero-theme{position:absolute;top:14px;right:14px;z-index:2;width:36px;height:36px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.1);color:#fff;display:grid;place-items:center;cursor:pointer}
+.hero-theme:hover{background:rgba(255,255,255,.18)}
 #print-root{display:none}
 .hero-logo{height:30px;width:auto;display:block;margin-bottom:14px;position:relative;z-index:1}
 .form-hero.brand-hero{background:radial-gradient(420px 220px at 100% 0,rgba(39,174,96,.35),transparent 70%),linear-gradient(150deg,#262b28,#121614 75%)}
@@ -579,9 +645,33 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   trend: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
-  upload: '<path d="M12 21V9M7 14l5-5 5 5M4 3h16"/>'
+  upload: '<path d="M12 21V9M7 14l5-5 5 5M4 3h16"/>',
+  moon: '<path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.8 6.8 0 0 0 10.7 10.7z"/>'
 };
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+
+/* Theme: 'auto' follows the device setting; 'light' / 'dark' are fixed. Saved per device. */
+const Theme = {
+  K: 'officedesk.theme', ORDER: ['auto', 'light', 'dark'],
+  LABEL: { auto: 'Auto (matches your device)', light: 'Light', dark: 'Dark' }, ICON: { auto: 'monitor', light: 'sun', dark: 'moon' },
+  pref() { try { const v = localStorage.getItem(this.K); return this.ORDER.includes(v) ? v : 'auto'; } catch { return 'auto'; } },
+  isDark() { const p = this.pref(); return p === 'dark' || (p === 'auto' && !!window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches); },
+  logo() { return this.isDark() ? BRAND.lightLogo : BRAND.darkLogo; },   // logo that reads on the current page background
+  apply() {
+    const dark = this.isDark();
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = dark ? '#0e1210' : '#27ae60';
+    $$('img[data-logo]').forEach(i => { i.src = this.logo(); });
+    $$('[data-theme-toggle]').forEach(b => { b.innerHTML = icon(this.ICON[this.pref()]); b.title = 'Theme: ' + this.LABEL[this.pref()] + ' — click to change'; b.setAttribute('aria-label', b.title); });
+  },
+  cycle() {
+    const next = this.ORDER[(this.ORDER.indexOf(this.pref()) + 1) % this.ORDER.length];
+    try { localStorage.setItem(this.K, next); } catch { /* ignore */ }
+    this.apply(); toast(this.LABEL[next], '', 'Theme', 1800);
+    if (typeof App !== 'undefined' && App.view === 'exec') App.refreshView();   // redraw charts in the new colours
+  },
+  button(cls = 'btn icon-btn') { return `<button type="button" class="${cls}" data-theme-toggle>${icon(this.ICON[this.pref()])}</button>`; }
+};
 
 /* Toasts */
 function toast(msg, kind = '', title = '', ms = 4200) {
@@ -1120,6 +1210,9 @@ const App = {
     this.session = await DB.hasSession();
     DB.subscribe(ev => this.onDataEvent(ev));
     window.addEventListener('popstate', () => this.render());
+    document.addEventListener('click', (e) => { if (e.target.closest('[data-theme-toggle]')) Theme.cycle(); });
+    if (window.matchMedia) { const mq = matchMedia('(prefers-color-scheme: dark)'); const onChange = () => { if (Theme.pref() === 'auto') { Theme.apply(); if (this.view === 'exec') this.refreshView(); } };
+      mq.addEventListener ? mq.addEventListener('change', onChange) : mq.addListener(onChange); }
     document.addEventListener('click', (e) => {
       const a = e.target.closest('a[data-nav]');
       if (a && !e.metaKey && !e.ctrlKey && !e.shiftKey && a.target !== '_blank') { e.preventDefault(); this.go(a.getAttribute('href')); }
@@ -1140,6 +1233,7 @@ const App = {
   async render() {
     this.destroyCharts();
     const p = this.params();
+    setTimeout(() => Theme.apply(), 0);                    // sync logos + toggle icons after each render
     const form = (p.get('form') || '').toLowerCase();
     const view = (p.get('view') || '').toLowerCase();
     const root = $('#app');
@@ -1246,8 +1340,8 @@ function topbar(active) {
       </div>
       <button class="btn icon-btn no-print" id="logout-btn" aria-label="Sign out" title="Sign out (${esc(App.session.email)})">${icon('logout')}</button>` : '';
   return `<header class="topbar"><div class="topbar-in">
-    <a class="brand" data-nav href="?${isAdmin && location.search.includes('view=') ? 'view=admin' : ''}" aria-label="${esc(App.settings.orgName)} Help Desk home"><img src="${BRAND.darkLogo}" alt="${esc(App.settings.orgName)}"><span class="brand-sep"></span><span>Help Desk</span></a>
-    <div class="spacer"></div>${nav}${right}</div></header>`;
+    <a class="brand" data-nav href="?${isAdmin && location.search.includes('view=') ? 'view=admin' : ''}" aria-label="${esc(App.settings.orgName)} Help Desk home"><img data-logo src="${Theme.logo()}" alt="${esc(App.settings.orgName)}"><span class="brand-sep"></span><span>Help Desk</span></a>
+    <div class="spacer"></div>${nav}<span class="no-print">${Theme.button()}</span>${right}</div></header>`;
 }
 function bindTopbar() {
   const lo = $('#logout-btn'); if (lo) lo.onclick = async () => { await DB.signOut(); App.session = null; App.go('?view=admin'); };
@@ -1291,6 +1385,7 @@ function renderForm(root, presetLoc) {
   root.innerHTML = `
   <main class="form-shell">
     <div class="form-hero brand-hero">
+      ${Theme.button('hero-theme')}
       <img class="hero-logo" src="${BRAND.lightLogo}" alt="${esc(S.orgName)}">
       <h1>Report an issue</h1>
       <p>Facility, pantry, cleaning or IT problem? Tell us in a few taps — anonymously if you prefer.</p>
@@ -1420,7 +1515,7 @@ function renderConfirm(root, t) {
   root.innerHTML = `
   <main class="form-shell">
     <div class="card confirm">
-      <img class="page-logo" src="${BRAND.darkLogo}" alt="${esc(S.orgName)}">
+      <img class="page-logo" data-logo src="${Theme.logo()}" alt="${esc(S.orgName)}">
       <div class="check">${icon('check')}</div>
       <h1 style="font-size:22px">Request received — thank you!</h1>
       <p class="muted" style="margin:6px 0 0">Your ticket number is</p>
@@ -1451,7 +1546,7 @@ async function renderStatus(root, id) {
   root.innerHTML = `
   <main class="form-shell">
     <div class="card pad">
-      <img class="page-logo" style="margin:0 0 18px" src="${BRAND.darkLogo}" alt="${esc(App.settings.orgName)}">
+      <div class="row" style="margin-bottom:18px"><img class="page-logo" style="margin:0" data-logo src="${Theme.logo()}" alt="${esc(App.settings.orgName)}"><span class="spacer"></span>${Theme.button('btn icon-btn ghost')}</div>
       <h1 style="font-size:22px;margin-bottom:4px">Check ticket status</h1>
       <p class="muted" style="margin:0 0 16px">Enter the ticket ID shown after you submitted your request.</p>
       <form id="st-form" class="row" style="flex-wrap:nowrap">
@@ -1490,7 +1585,7 @@ function renderLogin(root, target) {
   root.innerHTML = `${topbar('')}
   <main class="wrap">
     <div class="card login-card">
-      <img class="page-logo" style="margin:0 0 20px" src="${BRAND.darkLogo}" alt="${esc(App.settings.orgName)}">
+      <img class="page-logo" style="margin:0 0 20px" data-logo src="${Theme.logo()}" alt="${esc(App.settings.orgName)}">
       <div class="row" style="margin-bottom:6px"><h1 style="font-size:22px">${target === 'exec' ? 'Management dashboard' : 'Admin sign in'}</h1></div>
       <p class="muted" style="margin:0 0 18px">${local ? 'Authorized facility &amp; IT administrators only.' : `Sign in with your ${DB.name === 'supabase' ? 'Supabase' : 'Firebase'} admin account.`}</p>
       <form id="login-form" novalidate>
@@ -1736,7 +1831,7 @@ function openTicketModal(t) {
       ${t.photo ? `<button class="thumb-btn" id="m-photo" style="margin-bottom:16px"><img src="${esc(t.photo)}" alt="Ticket photo" style="max-width:100%;max-height:240px;border-radius:12px;box-shadow:var(--sh-1)"></button>` : ''}
       <div class="grid2">
         <div><span class="lbl">Admin notes &amp; resolution comments</span>
-          <div id="m-notes" class="stack" style="gap:8px;margin-bottom:10px">${(t.notes || []).map(n => `<div style="background:#f7f8fc;border:1px solid var(--line);border-radius:12px;padding:9px 11px"><div class="small">${esc(n.text)}</div><div class="tiny muted">${esc(n.by || 'Admin')} · ${fmtDate(n.at)}</div></div>`).join('') || '<p class="small muted" style="margin:0">No notes yet.</p>'}</div>
+          <div id="m-notes" class="stack" style="gap:8px;margin-bottom:10px">${(t.notes || []).map(n => `<div style="background:var(--soft-bg);border:1px solid var(--line);border-radius:12px;padding:9px 11px"><div class="small">${esc(n.text)}</div><div class="tiny muted">${esc(n.by || 'Admin')} · ${fmtDate(n.at)}</div></div>`).join('') || '<p class="small muted" style="margin:0">No notes yet.</p>'}</div>
           <label class="sr-only" for="m-note">New note</label><textarea class="input" id="m-note" style="min-height:70px" placeholder="Add an internal note or resolution comment…"></textarea>
           <button class="btn sm primary" id="m-addnote" style="margin-top:8px">Add note</button></div>
         <div><span class="lbl">Activity</span><ul class="timeline">${(t.history || []).slice().reverse().map(h => `<li><div class="small">${esc(h.text)}</div><div class="t-meta">${h.by ? esc(h.by) + ' · ' : ''}${fmtDate(h.at)}</div></li>`).join('')}</ul></div>
@@ -2115,9 +2210,10 @@ async function drawExecCharts({ cur, R, cats, zones, slaPct }) {
   try { Chart = await loadScript(LIBS.chart, 'Chart'); }
   catch (e) { $$('.chart-box, .gauge-wrap').forEach(b => { const c = b.querySelector('canvas'); if (c) c.outerHTML = `<div class="chart-fallback">Charts need an internet connection to load Chart.js.<br>${esc(e.message)}</div>`; }); return; }
   if (App.view !== 'exec' || !$('#c-time')) return;       // user navigated away while loading
-  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily; Chart.defaults.color = '#4b5470'; Chart.defaults.font.size = 12;
+  const dark = Theme.isDark(), cardBg = dark ? '#171c19' : '#fff', ink = dark ? '#e9eeea' : '#1e1e1e';
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily; Chart.defaults.color = dark ? '#b3bdb6' : '#4b5470'; Chart.defaults.font.size = 12;
   Chart.defaults.plugins.legend.labels.usePointStyle = true; Chart.defaults.plugins.legend.labels.boxWidth = 8;
-  const grid = { color: 'rgba(20,27,52,.06)' };
+  const grid = { color: dark ? 'rgba(255,255,255,.07)' : 'rgba(20,27,52,.06)' };
   const mk = (id, cfg) => { const c = new Chart($('#' + id), cfg); App.charts.push(c); return c; };
 
   /* Time buckets: daily up to 45 days, weekly beyond. */
@@ -2134,12 +2230,12 @@ async function drawExecCharts({ cur, R, cats, zones, slaPct }) {
   const labels = buckets.map(b => (weekly ? 'Wk of ' : '') + new Date(b).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
   const area = (ctx, rgb) => { const { chart } = ctx; const g = chart.ctx.createLinearGradient(0, chart.chartArea ? chart.chartArea.top : 0, 0, chart.chartArea ? chart.chartArea.bottom : 300); g.addColorStop(0, `rgba(${rgb},.28)`); g.addColorStop(1, `rgba(${rgb},0)`); return g; };
   mk('c-time', { type: 'line', data: { labels, datasets: [
-      { label: 'Opened', data: opened, borderColor: '#1e1e1e', backgroundColor: c => area(c, '30,30,30'), fill: true, tension: .35, pointRadius: 2, borderWidth: 2.5 },
+      { label: 'Opened', data: opened, borderColor: ink, backgroundColor: c => area(c, dark ? '233,238,234' : '30,30,30'), fill: true, tension: .35, pointRadius: 2, borderWidth: 2.5 },
       { label: 'Resolved', data: resolved, borderColor: '#16a34a', backgroundColor: c => area(c, '22,163,74'), fill: true, tension: .35, pointRadius: 2, borderWidth: 2.5 }] },
     options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, scales: { y: { beginAtZero: true, ticks: { precision: 0 }, grid }, x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } } } } });
 
   const topCats = cats.slice(0, 8); const other = cats.slice(8).reduce((s, c) => s + c[1], 0); if (other) topCats.push(['Other categories', other]);
-  mk('c-cat', { type: 'doughnut', data: { labels: topCats.map(c => c[0]), datasets: [{ data: topCats.map(c => c[1]), backgroundColor: PALETTE, borderColor: '#fff', borderWidth: 3, hoverOffset: 8 }] },
+  mk('c-cat', { type: 'doughnut', data: { labels: topCats.map(c => c[0]), datasets: [{ data: topCats.map(c => c[1]), backgroundColor: dark ? PALETTE.map(c => c === '#1e1e1e' ? '#e9eeea' : c) : PALETTE, borderColor: cardBg, borderWidth: 3, hoverOffset: 8 }] },
     options: { maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: window.innerWidth < 640 ? 'bottom' : 'right' }, tooltip: { callbacks: { label: c => ` ${c.label}: ${c.raw} (${pct(c.raw, cur.length)}%)` } } } } });
 
   const z = zones.slice(0, 10);
@@ -2152,12 +2248,12 @@ async function drawExecCharts({ cur, R, cats, zones, slaPct }) {
       { label: 'Facility', data: mCount('facility'), backgroundColor: '#14b8a6', borderRadius: 6 }, { label: 'IT', data: mCount('it'), backgroundColor: '#8b5cf6', borderRadius: 6 }] },
     options: { maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { precision: 0 }, grid }, x: { grid: { display: false } } } } });
 
-  const sColors = { 'Open': '#2563eb', 'In Progress': '#d97706', 'On Hold': '#94a3b8', 'Resolved': '#16a34a', 'Closed': '#334155' };
+  const sColors = { 'Open': '#2563eb', 'In Progress': '#d97706', 'On Hold': '#94a3b8', 'Resolved': '#16a34a', 'Closed': dark ? '#64748b' : '#334155' };
   const st = STATUSES.map(s => [s, cur.filter(t => t.status === s).length]).filter(x => x[1]);
-  mk('c-status', { type: 'doughnut', data: { labels: st.map(s => s[0]), datasets: [{ data: st.map(s => s[1]), backgroundColor: st.map(s => sColors[s[0]]), borderColor: '#fff', borderWidth: 3 }] },
+  mk('c-status', { type: 'doughnut', data: { labels: st.map(s => s[0]), datasets: [{ data: st.map(s => s[1]), backgroundColor: st.map(s => sColors[s[0]]), borderColor: cardBg, borderWidth: 3 }] },
     options: { maintainAspectRatio: false, cutout: '58%', plugins: { legend: { position: window.innerWidth < 640 ? 'bottom' : 'right' } } } });
 
-  mk('c-sla', { type: 'doughnut', data: { datasets: [{ data: [slaPct, 100 - slaPct], backgroundColor: [slaPct >= 90 ? '#16a34a' : slaPct >= 75 ? '#d97706' : '#dc2626', '#e9ecf4'], borderWidth: 0, borderRadius: [8, 0] }] },
+  mk('c-sla', { type: 'doughnut', data: { datasets: [{ data: [slaPct, 100 - slaPct], backgroundColor: [slaPct >= 90 ? '#16a34a' : slaPct >= 75 ? '#d97706' : '#dc2626', dark ? '#2a322e' : '#e9ecf4'], borderWidth: 0, borderRadius: [8, 0] }] },
     options: { maintainAspectRatio: false, rotation: -90, circumference: 180, cutout: '74%', plugins: { legend: { display: false }, tooltip: { enabled: false } } } });
 }
 /* Keep charts crisp in print. */
