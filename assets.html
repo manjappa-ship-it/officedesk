@@ -424,6 +424,7 @@ html[data-theme="dark"] .thumb{border-color:var(--line2)}
 .as-card .row{gap:6px}.as-card .row .btn{padding-left:13px;padding-right:13px}
 .as-ico{width:42px;height:42px;flex:none;border-radius:12px;display:grid;place-items:center;background:var(--brand-soft);color:var(--brand)}
 .ph-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ph-two .btn{padding:14px 10px}
+.hold{border:1px solid var(--line);border-radius:14px}.hold-row{display:flex;align-items:center;gap:12px;padding:12px 14px;flex-wrap:wrap}.hold-row+.hold-row{border-top:1px solid var(--line)}.hold-row>.spacer{min-width:150px;overflow-wrap:anywhere}
 .demo-bar{background:var(--warn-soft);color:var(--ink);text-align:center;font-size:13px;padding:6px 14px}
 table.grid{min-width:1080px}.photo-drop .icon{width:26px;height:26px}
 .filters.f5{grid-template-columns:minmax(200px,2fr) repeat(3,minmax(120px,1fr)) auto auto}.filters.f3{grid-template-columns:minmax(200px,2fr) repeat(2,minmax(130px,1fr))}
@@ -662,13 +663,14 @@ const LocalAdapter = {
     const assets = [A('DM/LAP/001', 'Laptop', 'ThinkPad E14', 'PF-1001', 3), A('DM/MON/001', 'Monitor', 'Dell 24', 'CN-2001', 3), A('DM/MOU/001', 'Mouse', 'Logitech M90', 'LG-3001', 3, v), A('DM/LAP/002', 'Laptop', 'MacBook Air', 'FV-1002', 4), A('DM/PHN/001', 'Phone', 'Galaxy M14', 'RZ-4001', 4, v),
       A('DM/LAP/003', 'Laptop', 'HP Omen', '5C-1003', 5), A('', 'Sim', 'Airtel', '9000000001', 5), A('DM/LAP/004', 'Laptop', 'ThinkPad L14', 'PF-1004', 6), A('DM/MON/002', 'Monitor', 'LG 24', 'LG-2002', null), A('DM/CAM/001', 'Industrial Camera', 'Area scan 5MP', 'HK-5001', 4), A('DM/LAP/005', 'Laptop', 'Dell Latitude', 'DL-1005', 1, v), A('DM/LAP/005', 'Laptop', 'Dell Latitude', 'DL-1006', 2)];
     const t = new Date(); const due = new Date(Date.now() + 14 * DAY);
-    this.d = { employees, assets, seq: 1003, history: assets.map(a => ({ asset_id: a.id, at: nowIso(), by_name: 'Asha Rao', text: 'Added to Asset Desk', photo: null })), settings: { cycle_start: localDay(t), cycle_due: localDay(due) },
+    this.d = { employees, assets, seq: 1003, history: assets.map(a => ({ asset_id: a.id, at: nowIso(), by_name: 'Asha Rao', text: 'Added to Asset Desk', photo: null })), settings: { cycle_start: localDay(t), cycle_due: localDay(due), handover_approval: true, types: null, last_sync: null },
       requests: [this.req('REQ-1001', { kind: 'transfer', asset_id: 10, from_employee: 4, to_employee: 3, note: 'Moving to the plant visit kit', status: 'With colleague' }), this.req('REQ-1002', { kind: 'not_mine', asset_id: 7, from_employee: 5, note: 'SIM was given back in October' })] };
     this.meId = null; this.save();
   },
   req: (id, r) => ({ id, asset_id: null, to_employee: null, payload: {}, condition: '', note: '', photo: null, status: 'Pending', decided_by: null, decided_at: null, decision_note: '', created_at: nowIso(), ...r }),
   me() { return this.d.employees.find(e => e.id === this.meId && e.status === 'Active') || null; },
   staff() { const m = this.me(); must(m && m.role !== 'employee', 'Only Admin or Procurement can do this.'); return m; },
+  admin() { const m = this.me(); must(m && m.role === 'admin', 'Only an Admin can do this.'); return m; },
   log(asset_id, by_name, text, photo = null) { this.d.history.push({ asset_id, at: nowIso(), by_name, text, photo }); },
   asset(id) { const a = this.d.assets.find(x => x.id === id); must(a, 'Asset not found.'); return a; },
   emp(id) { return this.d.employees.find(x => x.id === id); },
@@ -682,7 +684,7 @@ const LocalAdapter = {
     const m = this.me(); if (!m) return null; const s = m.role !== 'employee', d = clone(this.d);
     const requests = s ? d.requests : d.requests.filter(r => r.from_employee === m.id || r.to_employee === m.id);
     return { me: clone(m), employees: s ? d.employees : [clone(m)], people: d.employees.filter(e => e.status === 'Active').map(({ id, name, department }) => ({ id, name, department })), requests, settings: d.settings,
-      assets: s ? d.assets : d.assets.filter(a => a.employee_id === m.id || requests.some(r => r.asset_id === a.id && r.to_employee === m.id && r.status === 'With colleague')) };
+      assets: s ? d.assets : d.assets.filter(a => a.employee_id === m.id || requests.some(r => r.asset_id === a.id && r.to_employee === m.id && OPEN.has(r.status))) };
   },
   async history(id) { return clone(this.d.history.filter(h => h.asset_id === id)).reverse(); },
   async putPhoto(p) { return p; },
@@ -701,6 +703,7 @@ const LocalAdapter = {
   async answer(id, ok, photo, condition, note) {
     const m = this.me(), r = this.d.requests.find(x => x.id === id); must(r && r.status === 'With colleague' && r.to_employee === m.id, 'This handover is no longer open.');
     const a = this.asset(r.asset_id), giver = this.emp(r.from_employee).name;
+    if (ok && this.d.settings.handover_approval !== false) { must(photo, 'Please add a photo.'); Object.assign(r, { status: 'Pending', photo, condition, note: [r.note, note && m.name + ': ' + note].filter(Boolean).join(' | ') }); this.log(a.id, m.name, `Received from ${giver}, waiting for Admin approval`, photo); this.save(); return; }
     if (ok) { must(photo, 'Please add a photo.'); Object.assign(a, { employee_id: m.id, verified_at: nowIso(), photo, condition }); this.log(a.id, m.name, 'Accepted handover from ' + giver, photo); } else this.log(a.id, m.name, 'Declined handover from ' + giver);
     Object.assign(r, { status: ok ? 'Approved' : 'Rejected', photo: photo || null, condition: condition || '', decided_by: m.name, decided_at: nowIso(), decision_note: note || '' }); this.save();
   },
@@ -717,6 +720,7 @@ const LocalAdapter = {
     } else if (ok) {
       const a = this.asset(r.asset_id); must(a.employee_id === who.id, 'This asset has moved since the request was made.');
       if (r.kind === 'correction') { const { type, name, serial } = r.payload; this.log(a.id, m.name, `Approved correction from ${who.name}: ${[a.type, a.name, a.serial].filter(Boolean).join(' / ')} changed to ${[type, name, serial].filter(Boolean).join(' / ')}`, r.photo); Object.assign(a, { type, name, serial, verified_at: nowIso(), photo: r.photo, condition: r.condition }); }
+      if (r.kind === 'transfer') { const to = this.emp(r.to_employee); must(to.status === 'Active', 'The colleague receiving this has exited.'); Object.assign(a, { employee_id: to.id, verified_at: nowIso(), photo: r.photo, condition: r.condition }); this.log(a.id, m.name, `Approved handover from ${who.name} to ${to.name} (${r.id})`, r.photo); }
       if (r.kind === 'return') { Object.assign(a, { status: 'In Store', employee_id: null, verified_at: null, photo: r.photo, condition: r.condition }); this.log(a.id, m.name, 'Returned to store by ' + who.name, r.photo); }
       if (r.kind === 'not_mine') { Object.assign(a, { status: 'Unaccounted', employee_id: null, verified_at: null }); this.log(a.id, m.name, `${who.name} does not have it: ${r.note}`); }
     } else if (r.asset_id) this.log(r.asset_id, m.name, `Rejected ${r.id}: ${note}`);
@@ -733,16 +737,19 @@ const LocalAdapter = {
     this.save();
   },
   async saveEmployee(p) {
-    const m = this.staff(), e = p.id ? this.emp(p.id) : null; p = { ...p, email: norm(p.email) || null, emp_code: (p.emp_code || '').trim() || null }; must((p.name || '').trim(), 'Please enter the name.');
+    const m = this.staff(), e = p.id ? this.emp(p.id) : null; p = { ...p, email: norm(p.email) || null, emp_code: (p.emp_code || '').trim() || null }; must((p.name || '').trim(), 'Please enter the name.'); must(e || p.emp_code, 'Please enter the Employee ID.');
     const was = e ? e.role : 'employee'; must(m.role === 'admin' || (p.role === was && (was === 'employee' || p.email === e.email)), 'Only an Admin can change access.');
     must(!e || e.id !== m.id || (p.role === m.role && p.status === 'Active' && p.email === m.email), 'You cannot change your own access.');
     must(!(e && e.status === 'Active' && p.status === 'Exited' && this.d.assets.some(a => a.employee_id === e.id)), 'This employee still has assets. Move or return them first.');
     must(!p.email || !this.d.employees.some(x => x.email === p.email && x !== e), 'That email is already used.'); must(!p.emp_code || !this.d.employees.some(x => x.emp_code === p.emp_code && x !== e), 'That employee ID is already used.');
-    if (e) Object.assign(e, p); else this.d.employees.push({ ...p, id: Math.max(...this.d.employees.map(x => x.id)) + 1 }); this.save();
+    if (e) Object.assign(e, p); else { p.id = Math.max(...this.d.employees.map(x => x.id)) + 1; this.d.employees.push(p); } this.save(); return e ? e.id : p.id;
   },
-  async saveCycle(s, due) { this.staff(); must(due >= s, 'The due date must be after the start date.'); this.d.settings = { cycle_start: s, cycle_due: due }; this.save(); },
+  async setAccess(id, role) { const m = this.admin(), e = this.emp(id); must(e && e.status === 'Active', 'Please choose an active employee.'); must(e.id !== m.id, 'You cannot change your own access.'); must(role === 'employee' || e.email, "Add this person's email first."); e.role = role; this.save(); },
+  async saveSettings(p) { this.admin(); must(!p.types || p.types.length, 'Keep at least one asset type.'); Object.assign(this.d.settings, p); this.save(); },
+  async allHistory() { return clone(this.d.history); },
+  async saveCycle(s, due) { this.admin(); must(due >= s, 'The due date must be after the start date.'); Object.assign(this.d.settings, { cycle_start: s, cycle_due: due }); this.save(); },
   async importSheet(p) {
-    const m = this.staff(), old = this.d.assets.slice(), ids = [], out = { employees: 0, assets: 0, skipped: 0 };
+    const m = this.admin(), old = this.d.assets.slice(), ids = [], out = { employees: 0, assets: 0, skipped: 0 };
     for (const x of p.employees) {
       let e = (x.email && this.d.employees.find(y => y.email === x.email)) || (x.emp_code && this.d.employees.find(y => y.emp_code === x.emp_code)) || this.d.employees.find(y => norm(y.name) === norm(x.name) && (!y.emp_code || !x.emp_code));
       if (!e) { e = { id: Math.max(...this.d.employees.map(y => y.id)) + 1, role: 'employee', joined_on: null, ...x, emp_code: x.emp_code || null, email: x.email || null }; this.d.employees.push(e); out.employees++; }
@@ -798,6 +805,9 @@ const SupabaseAdapter = {
   decide(id, ok, note, link, code) { return this.rpc('decide_request', { p_id: id, p_approve: ok, p_note: note || '', p_link: link || null, p_code: code || '' }); },
   saveAsset(p) { return this.rpc('save_asset', { p }); },
   saveEmployee(p) { return this.rpc('save_employee', { p }); },
+  setAccess(id, role) { return this.rpc('set_access', { p_id: id, p_role: role }); },
+  saveSettings(p) { return this.rpc('save_settings', { p }); },
+  allHistory() { return this.all('asset_history', 'id'); },
   saveCycle(s, due) { return this.rpc('save_cycle', { p_start: s, p_due: due }); },
   importSheet(p) { return this.rpc('import_sheet', { p }); }
 };
@@ -835,12 +845,14 @@ const App = {
     this.codes = cnt(a => norm(a.code)); this.serials = cnt(a => serialKey(a));
   },
   staff() { return !!this.me && this.me.role !== 'employee'; },
+  admin() { return !!this.me && this.me.role === 'admin'; },
+  tabs() { return this.admin() ? TABS : this.staff() ? TABS.filter(t => t[0] !== 'setup') : TABS.slice(0, 1); },
   render(quiet) {
     const root = $('#app'), y = window.scrollY; setTimeout(() => Theme.apply(), 0);
     document.title = 'Switchon · Asset Desk';
     if (!this.session) return renderLogin(root);
     if (!this.me) return renderNoAccess(root);
-    let v = location.hash.slice(1); if (!TABS.some(t => t[0] === v)) v = this.staff() ? 'assets' : 'my'; if (!this.staff()) v = 'my';
+    let v = location.hash.slice(1); if (!this.tabs().some(t => t[0] === v)) v = this.staff() ? 'assets' : 'my';
     if (quiet && root.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return bodyOnly(v);
     this.view = v; root.innerHTML = topbar(v) + (DEMO ? `<div class="demo-bar">Demo with made-up data, saved only in this browser.</div>` : '') + '<main id="main"></main>';
     $('#logout-btn').onclick = async () => { await DB.signOut(); App.sel.clear(); await App.reload(); };
@@ -872,7 +884,7 @@ const thumb = (p, cap) => p ? `<button class="thumb-btn" data-photo="${esc(p)}" 
 
 function topbar(active) {
   const n = App.d ? App.d.requests.filter(r => r.status === 'Pending').length : 0;
-  const nav = App.staff() ? `<nav class="nav no-print" aria-label="Sections">${TABS.map(([k, l, i]) => `<a href="#${k}" ${k === active ? 'aria-current="page"' : ''} title="${l}">${icon(i)}<span class="lbl-txt">${l}</span></a>`).join('')}</nav>` : '';
+  const nav = App.staff() ? `<nav class="nav no-print" aria-label="Sections">${App.tabs().map(([k, l, i]) => `<a href="#${k}" ${k === active ? 'aria-current="page"' : ''} title="${l}">${icon(i)}<span class="lbl-txt">${l}</span></a>`).join('')}</nav>` : '';
   const bell = App.staff() ? `<button class="btn icon-btn no-print" id="bell-btn" aria-label="${n} requests to approve" title="Requests to approve">${icon('bell')}<span class="badge-count ${n ? '' : 'hidden'}">${n > 99 ? '99+' : n}</span></button>` : '';
   const who = App.session ? `<button class="btn icon-btn no-print" id="logout-btn" aria-label="Sign out" title="Sign out (${esc(App.me ? App.me.name : App.session.email)})">${icon('logout')}</button>` : '';
   return `<header class="topbar"><div class="topbar-in"><a class="brand" href="#${App.staff() ? 'assets' : 'my'}" aria-label="Switchon Asset Desk home"><img data-logo src="${Theme.logo()}" alt="Switchon"><span class="brand-sep"></span><span>Asset Desk</span></a>
@@ -896,7 +908,7 @@ function renderNoAccess(root) {
 const condField = `<div class="field"><span class="lbl">Condition <span class="req">*</span></span><div class="seg" role="radiogroup" id="f-cond">${CONDITIONS.map(([c, t], i) => `<button type="button" role="radio" data-v="${c}" data-tone="${t}" aria-checked="${!i}">${c}</button>`).join('')}</div></div>`;
 const photoField = `<div class="field"><span class="lbl">Photo of it today <span class="req">*</span></span><div id="ph-drop"><div class="ph-two"><button type="button" class="btn lg" id="ph-cam">${icon('camera')}Take photo</button><button type="button" class="btn lg" id="ph-up">${icon('upload')}Upload photo</button></div><p class="hint">Show the asset tag or serial number if you can.</p><input type="file" accept="image/*" capture="environment" class="hidden" id="f-cam" aria-label="Take photo"><input type="file" accept="image/*" class="hidden" id="f-photo" aria-label="Upload photo"></div><div class="photo-prev hidden" id="ph-prev"><img alt="Your photo"><div class="spacer small" id="ph-info"></div><button type="button" class="btn sm" id="ph-x">Change</button></div></div>`;
 const noteField = (req, ph) => `<div class="field"><label class="lbl" for="f-note">Note ${req ? '<span class="req">*</span>' : '<span class="muted">(optional)</span>'}</label><textarea class="input" id="f-note" maxlength="500" style="min-height:74px" placeholder="${ph}"></textarea></div>`;
-const typeOpts = (v) => [...new Set([...TYPES, ...(v ? [v] : [])])].map(t => `<option ${t === v ? 'selected' : ''}>${esc(t)}</option>`).join('');
+const typeOpts = (v) => [...new Set([...(App.d.settings.types || TYPES), ...(v ? [v] : [])])].map(t => `<option ${t === v ? 'selected' : ''}>${esc(t)}</option>`).join('');
 const itemFields = (a = {}) => `<div class="grid2"><div class="field"><label class="lbl" for="f-type">Type <span class="req">*</span></label><select class="input" id="f-type"><option value="">Choose…</option>${typeOpts(a.type)}</select></div><div class="field"><label class="lbl" for="f-name">Brand and model</label><input class="input" id="f-name" maxlength="120" value="${esc(a.name)}"></div></div>
   <div class="field"><label class="lbl" for="f-serial">Serial number</label><input class="input" id="f-serial" maxlength="120" value="${esc(a.serial)}"></div>`;
 const val = (el, s) => ($(s, el)?.value || '').trim();
@@ -935,14 +947,15 @@ const wants = (r) => r.kind === 'new' || r.kind === 'correction' ? [r.payload.ty
    ============================================================================= */
 function renderMy(main) {
   const me = App.me, mine = App.d.assets.filter(a => a.employee_id === me.id), done = mine.filter(isChecked).length, S = App.d.settings, late = localDay() > S.cycle_due;
-  const incoming = App.d.requests.filter(r => r.to_employee === me.id && r.status === 'With colleague'), reqs = App.d.requests.filter(r => r.from_employee === me.id && r.kind !== 'correct').slice().reverse().slice(0, 20);
+  const incoming = App.d.requests.filter(r => r.to_employee === me.id && r.status === 'With colleague'), waiting = App.d.requests.filter(r => r.to_employee === me.id && r.status === 'Pending'), reqs = App.d.requests.filter(r => r.from_employee === me.id && r.kind !== 'correct').slice().reverse().slice(0, 20);
   main.className = 'form-shell'; main.innerHTML = `
     <div class="form-hero brand-hero"><h1>${esc(me.name)}</h1><p>${!mine.length ? 'No assets are in your name right now.' : done === mine.length ? 'All your assets are checked. Thank you.' : `Check each item below by ${fmtDay(dayDate(S.cycle_due))}${late ? ' (overdue)' : ''}.`}</p>
       ${mine.length ? `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="${mine.length}" aria-valuenow="${done}" aria-label="Assets checked"><i style="width:${pct(done, mine.length)}%"></i></div><p><b>${done} of ${mine.length}</b> checked</p>` : ''}</div>
     ${incoming.map(r => { const a = App.A.get(r.asset_id); return `<section class="card pad as-card" style="box-shadow:0 0 0 2px var(--it),var(--sh-2)"><div class="as-top"><div class="as-ico">${icon('swap')}</div><div class="spacer"><b>${esc(nameOf(r.from_employee))} is giving you this</b><div>${esc(label(a))}</div><div class="small muted">${esc(sub(a))}</div>${r.note ? `<div class="small">“${esc(r.note)}”</div>` : ''}</div></div>
       <div class="row"><button class="btn primary" data-accept="${esc(r.id)}">I have received it</button><button class="btn ghost" data-decline="${esc(r.id)}">I don't have it</button></div></section>`; }).join('')}
+    ${waiting.map(r => { const a = App.A.get(r.asset_id); return `<section class="card pad as-card"><div class="as-top" style="margin:0"><div class="as-ico">${icon('swap')}</div><div class="spacer"><b>${esc(label(a))}</b><div class="small muted">From ${esc(nameOf(r.from_employee))}. It moves to your name once Admin approves.</div></div>${pill('Pending')}</div></section>`; }).join('')}
     ${mine.map(a => { const o = App.openReq.get(a.id), ok = isChecked(a); return `<section class="card pad as-card"><div class="as-top"><div class="as-ico">${icon(TYPE_ICON[a.type] || 'box')}</div><div class="spacer"><b>${esc(label(a))}</b><div class="small muted">${esc(sub(a))}</div></div>${o ? pill(o.status === 'Pending' ? 'Pending' : 'With colleague') : ok ? '<span class="pill s-resolved">Checked</span>' : '<span class="pill p-med">Not checked</span>'}</div>
-      ${o ? `<div class="row small"><span class="muted">${KIND[o.kind]}${o.kind === 'transfer' ? ' to ' + esc(nameOf(o.to_employee)) : ' waiting for Admin'}</span><span class="spacer"></span><button class="btn sm ghost" data-cancel="${esc(o.id)}">Cancel request</button></div>`
+      ${o ? `<div class="row small"><span class="muted">${KIND[o.kind]}${o.kind === 'transfer' ? ' to ' + esc(nameOf(o.to_employee)) : ''}${o.status === 'Pending' ? ' waiting for Admin' : ''}</span><span class="spacer"></span><button class="btn sm ghost" data-cancel="${esc(o.id)}">Cancel request</button></div>`
         : `<div class="row">${ok ? '' : `<button class="btn primary" data-do="correct" data-id="${a.id}">Correct</button>`}<button class="btn" data-do="change" data-id="${a.id}">${ok ? 'Something changed' : 'Not correct'}</button><span class="spacer"></span><button class="btn ghost" data-do="transfer" data-id="${a.id}">Hand over</button></div>`}</section>`; }).join('')}
     <button class="btn lg block" id="add-new">${icon('plus')}I have something that isn't listed</button>
     ${reqs.length ? `<section class="card pad" style="margin-top:16px"><div class="card-title">My requests</div><div class="stack">${reqs.map(r => `<div class="row small" style="align-items:flex-start"><div class="spacer"><b>${KIND[r.kind]}</b> <span class="muted">${esc(wants(r) || label(App.A.get(r.asset_id)))}</span><div class="tiny muted">${esc(r.id)} · ${fmtDate(r.created_at)}</div>${r.decision_note ? `<div>${esc(r.decision_note)}</div>` : ''}</div>${pill(r.status)}</div>`).join('')}</div></section>` : ''}`;
@@ -975,14 +988,14 @@ function changeSheet(a) {
 }
 function transferSheet(a) {
   const ppl = App.d.people.filter(p => p.id !== App.me.id);
-  const m = sheet('Hand over to a colleague', esc(label(a) + ' · ' + sub(a)), `<div class="field"><label class="lbl" for="f-to">Colleague <span class="req">*</span></label><input class="input" id="f-to" list="ppl" placeholder="Start typing a name" autocomplete="off"><datalist id="ppl">${ppl.map(p => `<option value="${esc(personLabel(p))}">`).join('')}</datalist><p class="hint">It stays in your name until they accept it with a photo.</p></div>${noteField(false, 'Reason for the handover')}`, '<button class="btn" data-close>Cancel</button><button class="btn primary" id="go">Start handover</button>');
+  const m = sheet('Hand over to a colleague', esc(label(a) + ' · ' + sub(a)), `<div class="field"><label class="lbl" for="f-to">Colleague <span class="req">*</span></label><input class="input" id="f-to" list="ppl" placeholder="Start typing a name" autocomplete="off"><datalist id="ppl">${ppl.map(p => `<option value="${esc(personLabel(p))}">`).join('')}</datalist><p class="hint">It stays in your name until they accept it with a photo${App.d.settings.handover_approval === false ? '' : ' and Admin approves'}.</p></div>${noteField(false, 'Reason for the handover')}`, '<button class="btn" data-close>Cancel</button><button class="btn primary" id="go">Start handover</button>');
   $('#go', m.el).onclick = (e) => act(e.currentTarget, async () => { const to = findPerson(ppl, val(m.el, '#f-to')); must(to, 'Please choose a colleague from the list.'); return DB.submit({ kind: 'transfer', asset_id: a.id, to_employee: to.id, note: val(m.el, '#f-note') }); }, 'Handover started');
 }
 const personLabel = (p) => p.name + (p.department ? ` (${p.department})` : '');
 const findPerson = (list, v) => { const x = list.filter(p => norm(personLabel(p)) === norm(v)), y = list.filter(p => norm(p.name) === norm(v)); return x.length === 1 ? x[0] : y.length === 1 ? y[0] : null; };
 function receiveSheet(r) {
   const a = App.A.get(r.asset_id), m = sheet('Confirm you received it', esc(label(a) + ' · ' + sub(a)), condField + photoField + noteField(false, 'Anything we should know?'), '<button class="btn" data-close>Cancel</button><button class="btn primary" id="go">Accept</button>');
-  $('#go', m.el).onclick = (e) => act(e.currentTarget, async () => { const c = m.cond(), n = val(m.el, '#f-note'); return DB.answer(r.id, true, await m.needPhoto(), c, n); }, 'It is now in your name');
+  $('#go', m.el).onclick = (e) => act(e.currentTarget, async () => { const c = m.cond(), n = val(m.el, '#f-note'); return DB.answer(r.id, true, await m.needPhoto(), c, n); }, App.d.settings.handover_approval === false ? 'It is now in your name' : 'Sent to Admin for approval');
 }
 function newSheet() {
   const m = sheet('Add something you have', 'Admin will check it first', itemFields() + `<div class="field"><label class="lbl" for="f-code">Asset tag <span class="muted">(if it has one)</span></label><input class="input" id="f-code" maxlength="60" placeholder="SW/LAP/00000"></div>` + condField + photoField + noteField(false, 'Who gave it to you, and when?'), '<button class="btn" data-close>Cancel</button><button class="btn primary" id="go">Send for approval</button>');
@@ -1000,7 +1013,7 @@ const sel = (id, lbl, opts, v) => `<div><label class="lbl" for="${id}">${lbl}</l
 const search = (id, ph, v) => `<div class="f-search"><label class="lbl" for="${id}">Search</label><div class="search-wrap">${icon('search')}<input class="input sm" id="${id}" placeholder="${ph}" value="${esc(v)}"></div></div>`;
 function renderAssets(main) {
   const F = App.fa, S = App.d.settings; main.className = 'wrap';
-  main.innerHTML = `<div class="page-head"><div><h1>Assets</h1><p>Current check: ${fmtDay(dayDate(S.cycle_start))} to ${fmtDay(dayDate(S.cycle_due))}</p></div><div class="spacer"></div><button class="btn" id="exp">${icon('download')}Export CSV</button><button class="btn primary" id="add">${icon('plus')}Add asset</button></div>
+  main.innerHTML = `<div class="page-head"><div><h1>Assets</h1><p>Current check: ${fmtDay(dayDate(S.cycle_start))} to ${fmtDay(dayDate(S.cycle_due))}</p></div><div class="spacer"></div><button class="btn" id="exp">${icon('download')}Export CSV</button><button class="btn" id="adde">${icon('users')}Add employee</button><button class="btn primary" id="add">${icon('plus')}Add asset</button></div>
     <section class="kpis" id="kpis" aria-label="Asset summary"></section>
     <section class="card filters f5 no-print" aria-label="Filters">${search('q', 'Name, code, serial…', F.q)}${sel('ft', 'Type', [['', 'All types'], ...[...new Set(App.d.assets.map(a => a.type))].sort().map(t => [t, t])], F.type)}${sel('fs', 'Status', [['', 'All statuses'], ...ASTATUS.map(s => [s, s])], F.status)}${sel('fc', 'Check', [['', 'All'], ['yes', 'Checked'], ['no', 'Not checked']], F.check)}
       <div><label class="switch small" style="margin-bottom:8px"><input type="checkbox" id="fi" ${F.issue ? 'checked' : ''}><span class="track"></span>Needs attention</label></div><div><button class="btn sm ghost" id="clr">Clear</button></div></section><div style="height:14px"></div>
@@ -1008,7 +1021,7 @@ function renderAssets(main) {
   const up = () => { Object.assign(F, { q: $('#q').value, type: $('#ft').value, status: $('#fs').value, check: $('#fc').value, issue: $('#fi').checked }); assetsBody(); };
   $('#q').oninput = debounce(up, 150); ['#ft', '#fs', '#fc', '#fi'].forEach(s => $(s).onchange = up);
   $('#clr').onclick = () => { App.fa = { q: '', type: '', status: '', check: '', issue: false }; renderAssets(main); };
-  $('#add').onclick = () => assetSheet(null);
+  $('#add').onclick = () => assetSheet(null); $('#adde').onclick = () => employeeSheet(null);
   $('#exp').onclick = () => csv('assets', ['Asset Code', 'Type', 'Name', 'Serial No', 'Status', 'Employee ID', 'Employee', 'Department', 'Condition', 'Last checked', 'Purchase date', 'Needs attention'], filteredAssets().map(a => { const h = App.E.get(a.employee_id) || {}; return [a.code, a.type, a.name, a.serial, a.status, h.emp_code, h.name, h.department, a.condition, a.verified_at ? localDay(new Date(a.verified_at)) : '', a.purchase_date, issues(a).join('; ')]; }));
   assetsBody();
 }
@@ -1030,8 +1043,8 @@ function assetsBody() {
   w.onclick = (e) => { const o = e.target.closest('[data-open]'); if (o) { e.preventDefault(); assetSheet(App.A.get(+o.dataset.open)); } };
   $('#foot').textContent = `Showing ${L.length} of ${A.length} assets`; hydrate(w);
 }
-function assetSheet(a) {
-  const x = a || { status: 'In Store' }, h = App.E.get(x.employee_id), act_ = App.d.employees.filter(e => e.status === 'Active'), o = a && App.openReq.get(a.id);
+function assetSheet(a, forEmp) {
+  const x = a || (forEmp ? { status: 'Assigned', employee_id: forEmp.id } : { status: 'In Store' }), h = App.E.get(x.employee_id), act_ = App.d.employees.filter(e => e.status === 'Active'), o = a && App.openReq.get(a.id);
   const m = sheet(a ? esc(a.code || 'No asset code') : 'Add asset', a ? esc(label(a)) : '', `${a && issues(a).length ? `<p class="demo-hint" style="margin:0 0 16px">${issues(a).join(' · ')}</p>` : ''}${o ? `<p class="demo-hint" style="margin:0 0 16px">${esc(o.id)} (${KIND[o.kind]}) is open. Moving this asset will cancel it.</p>` : ''}
     <div class="grid2"><div class="field"><label class="lbl" for="f-code">Asset code</label><input class="input" id="f-code" maxlength="60" value="${esc(x.code)}"></div><div class="field"><label class="lbl" for="f-pd">Purchase date</label><input class="input" id="f-pd" maxlength="40" value="${esc(x.purchase_date)}"></div></div>${itemFields(x)}
     <div class="grid2"><div class="field"><label class="lbl" for="f-st">Status</label><select class="input" id="f-st">${ASTATUS.map(s => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div><div class="field" id="hold"><label class="lbl" for="f-to">Employee</label><input class="input" id="f-to" list="ppl2" autocomplete="off" placeholder="Start typing a name" value="${h ? esc(personLabel(h)) : ''}"><datalist id="ppl2">${act_.map(p => `<option value="${esc(personLabel(p))}">`).join('')}</datalist></div></div>
@@ -1041,13 +1054,13 @@ function assetSheet(a) {
   $('#go', m.el).onclick = (e) => act(e.currentTarget, async () => {
     let eid = null; if (st.value === 'Assigned') { const v = val(m.el, '#f-to'); eid = h && norm(v) === norm(personLabel(h)) ? h.id : findPerson(act_, v)?.id; must(eid, 'Please choose an employee from the list.'); }
     return DB.saveAsset({ id: a ? a.id : null, code: val(m.el, '#f-code'), purchase_date: val(m.el, '#f-pd'), type: val(m.el, '#f-type'), name: val(m.el, '#f-name'), serial: val(m.el, '#f-serial'), status: st.value, employee_id: eid });
-  }, 'Asset saved');
+  }, 'Asset saved').then(ok => ok && forEmp && holdSheet(forEmp.id));
 }
 
 /* ---------- ADMIN: requests ---------- */
 function renderRequests(main) {
   const F = App.fr; main.className = 'wrap';
-  main.innerHTML = `<div class="page-head"><div><h1>Requests</h1><p>Corrections, new items and returns need Admin approval. Handovers are accepted by the colleague.</p></div></div>
+  main.innerHTML = `<div class="page-head"><div><h1>Requests</h1><p>Corrections, new items and returns need Admin approval. ${App.d.settings.handover_approval === false ? 'Handovers are accepted by the colleague.' : 'Handovers come here once the colleague has accepted.'}</p></div></div>
     <section class="card filters f3 no-print" aria-label="Filters">${search('rq', 'Request, employee, asset…', F.q)}${sel('rs', 'Status', [['open', 'Open'], ['', 'All'], ...['Pending', 'With colleague', 'Approved', 'Rejected', 'Cancelled'].map(s => [s, s])], F.status)}${sel('rk', 'Kind', [['', 'All kinds'], ...Object.entries(KIND)], F.kind)}</section><div style="height:14px"></div><section class="card"><div class="table-wrap" id="tw"></div></section><p class="tiny muted" id="foot" style="margin-top:10px"></p>`;
   const up = () => { Object.assign(F, { q: $('#rq').value, status: $('#rs').value, kind: $('#rk').value }); requestsBody(); };
   $('#rq').oninput = debounce(up, 150); $('#rs').onchange = $('#rk').onchange = up; requestsBody();
@@ -1063,8 +1076,8 @@ function requestsBody() {
 function reviewSheet(r) {
   const a = App.A.get(r.asset_id), P = r.payload, row = (k, v) => v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : '';
   const hit = r.kind !== 'new' ? [] : App.d.assets.filter(x => x.status !== 'Retired' && ((P.code && norm(x.code) === norm(P.code)) || (P.serial && norm(x.serial) === norm(P.serial))));
-  const effect = { correction: 'The asset details will be updated and marked as checked.', return: 'The asset will move to the store.', not_mine: `The asset will leave ${nameOf(r.from_employee)}'s name and be marked Unaccounted.`, new: `The asset will be added to ${nameOf(r.from_employee)}.` }[r.kind];
-  const m = sheet(`${KIND[r.kind]} from ${esc(nameOf(r.from_employee))}`, esc(r.id + ' · ' + fmtDate(r.created_at)), `<dl class="kv" style="margin-top:0">${a ? row('Asset', label(a)) + row('Record', sub(a)) : ''}${row(r.kind === 'new' ? 'Item' : 'Change to', wants(r))}${row('Condition', r.condition)}${row('Note', r.note)}</dl>
+  const effect = { transfer: `The asset will move from ${nameOf(r.from_employee)} to ${nameOf(r.to_employee)}.`, correction: 'The asset details will be updated and marked as checked.', return: 'The asset will move to the store.', not_mine: `The asset will leave ${nameOf(r.from_employee)}'s name and be marked Unaccounted.`, new: `The asset will be added to ${nameOf(r.from_employee)}.` }[r.kind];
+  const m = sheet(`${KIND[r.kind]} from ${esc(nameOf(r.from_employee))}`, esc(r.id + ' · ' + fmtDate(r.created_at)), `<dl class="kv" style="margin-top:0">${a ? row('Asset', label(a)) + row('Record', sub(a)) : ''}${row(r.kind === 'new' ? 'Item' : 'Change to', wants(r))}${row('Going to', nameOf(r.to_employee))}${row('Condition', r.condition)}${row('Note', r.note)}</dl>
     ${r.photo ? `<button class="thumb-btn" data-photo="${esc(r.photo)}" data-cap="${esc(r.id)}" style="margin-bottom:16px"><img data-p="${esc(r.photo)}" alt="Photo sent with the request" style="max-width:100%;max-height:260px;border-radius:12px"></button>` : ''}
     ${r.kind === 'new' ? `<div class="field"><label class="lbl" for="f-link">Record</label><select class="input" id="f-link">${hit.map(x => `<option value="${x.id}">Existing: ${esc(sub(x))} (${esc(nameOf(x.employee_id) || x.status)})</option>`).join('')}<option value="">Create a new asset</option></select>${hit.length ? '<p class="hint">We found a matching code or serial. Choosing it moves that asset to this employee.</p>' : ''}</div><div class="field" id="cw"><label class="lbl" for="f-code">Asset code for the new record</label><input class="input" id="f-code" maxlength="60" value="${esc(hit.length ? '' : P.code)}"></div>` : ''}
     <div class="field"><label class="lbl" for="f-note">Reply <span class="muted">(needed if you reject)</span></label><textarea class="input" id="f-note" maxlength="500" style="min-height:70px"></textarea></div><p class="hint">If you approve: ${esc(effect)}</p>`, '<button class="btn danger" id="no">Reject</button><span class="spacer"></span><button class="btn primary" id="yes">Approve</button>');
@@ -1077,7 +1090,7 @@ function reviewSheet(r) {
 const empStats = (e) => { const L = App.d.assets.filter(a => a.employee_id === e.id); return { n: L.length, left: L.filter(a => !isChecked(a)).length }; };
 function renderEmployees(main) {
   const F = App.fe; main.className = 'wrap';
-  main.innerHTML = `<div class="page-head"><div><h1>Employees</h1><p>Add people when they join. They sign in with the email you enter here.</p></div><div class="spacer"></div><button class="btn" id="cp">${icon('copy')}Copy pending emails</button><button class="btn primary" id="add">${icon('plus')}Add employee</button></div>
+  main.innerHTML = `<div class="page-head"><div><h1>Employees</h1><p>Add people here or in the Google Sheet. Both stay in step.</p></div><div class="spacer"></div><button class="btn" id="cp">${icon('copy')}Copy pending emails</button><button class="btn primary" id="add">${icon('plus')}Add employee</button></div>
     <section class="card filters f3 no-print" aria-label="Filters">${search('eq', 'Name, ID, email, department…', F.q)}${sel('es', 'Status', [['', 'All'], ['Active', 'Active'], ['Exited', 'Exited']], F.status)}${sel('ei', 'Show', [['', 'Everyone'], ['left', 'Check not finished'], ['email', 'No email yet'], ['exit', 'Exited but still holding assets']], F.issue)}</section><div style="height:14px"></div><section class="card"><div class="table-wrap" id="tw"></div></section><p class="tiny muted" id="foot" style="margin-top:10px"></p>`;
   const up = () => { Object.assign(F, { q: $('#eq').value, status: $('#es').value, issue: $('#ei').value }); employeesBody(); };
   $('#eq').oninput = debounce(up, 150); $('#es').onchange = $('#ei').onchange = up; $('#add').onclick = () => employeeSheet(null);
@@ -1087,26 +1100,59 @@ function renderEmployees(main) {
 function employeesBody() {
   if (!$('#eq')) return; const F = App.fe, q = norm(F.q), w = $('#tw');
   const L = App.d.employees.map(e => ({ e, s: empStats(e) })).filter(({ e, s }) => (!F.status || e.status === F.status) && (!F.issue || (F.issue === 'left' ? e.status === 'Active' && s.left : F.issue === 'email' ? e.status === 'Active' && !e.email : e.status === 'Exited' && s.n)) && (!q || norm([e.name, e.emp_code, e.email, e.department, e.designation].join(' ')).includes(q))).sort((a, b) => a.e.name.localeCompare(b.e.name));
-  w.innerHTML = L.length ? `<table class="grid" style="min-width:900px"><thead><tr>${['ID', 'Name', 'Email', 'Department', 'Access', 'Status', 'Assets checked', ''].map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${L.map(({ e, s }) => `<tr><td data-label="ID" class="mono">${esc(e.emp_code || '—')}</td><td data-label="Name"><div><b>${esc(e.name)}</b><div class="tiny muted">${esc(e.designation)}</div></div></td><td data-label="Email"><div style="overflow-wrap:anywhere">${e.email ? esc(e.email) : e.status === 'Active' ? '<span class="pill p-med nodot">No email yet</span>' : '<span class="muted">—</span>'}</div></td><td data-label="Department">${esc(e.department || '—')}</td><td data-label="Access">${ROLE[e.role]}</td><td data-label="Status"><div>${pill(e.status)}${e.status === 'Exited' && s.n ? '<div style="margin-top:4px"><span class="pill p-high nodot">Still holds assets</span></div>' : ''}</div></td><td data-label="Assets checked"><div>${s.n ? `${s.n - s.left} of ${s.n}` : '<span class="muted">None</span>'}</div></td><td data-label=""><div class="row" style="gap:6px"><button class="btn sm" data-ed="${e.id}">Edit</button>${s.n ? `<button class="btn sm ghost" data-as="${e.id}">Assets</button>` : ''}</div></td></tr>`).join('')}</tbody></table>` : `<div class="empty">${icon('users', 'lg')}<p><b>No employees match these filters.</b></p></div>`;
-  w.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.ed) return employeeSheet(App.E.get(+b.dataset.ed)); App.fa = { q: App.E.get(+b.dataset.as).name, type: '', status: '', check: '', issue: false }; location.hash = 'assets'; };
+  w.innerHTML = L.length ? `<table class="grid" style="min-width:900px"><thead><tr>${['ID', 'Name', 'Email', 'Department', 'Access', 'Status', 'Assets checked', ''].map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${L.map(({ e, s }) => `<tr><td data-label="ID" class="mono">${esc(e.emp_code || '—')}</td><td data-label="Name"><div><b>${esc(e.name)}</b><div class="tiny muted">${esc(e.designation)}</div></div></td><td data-label="Email"><div style="overflow-wrap:anywhere">${e.email ? esc(e.email) : e.status === 'Active' ? '<span class="pill p-med nodot">No email yet</span>' : '<span class="muted">—</span>'}</div></td><td data-label="Department">${esc(e.department || '—')}</td><td data-label="Access">${ROLE[e.role]}</td><td data-label="Status"><div>${pill(e.status)}${e.status === 'Exited' && s.n ? '<div style="margin-top:4px"><span class="pill p-high nodot">Still holds assets</span></div>' : ''}</div></td><td data-label="Assets checked"><div>${s.n ? `${s.n - s.left} of ${s.n}` : '<span class="muted">None</span>'}</div></td><td data-label=""><div class="row" style="gap:6px"><button class="btn sm" data-ed="${e.id}">Edit</button><button class="btn sm" data-as="${e.id}">Assets</button></div></td></tr>`).join('')}</tbody></table>` : `<div class="empty">${icon('users', 'lg')}<p><b>No employees match these filters.</b></p></div>`;
+  w.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.ed) return employeeSheet(App.E.get(+b.dataset.ed)); holdSheet(+b.dataset.as); };
   $('#foot').textContent = `Showing ${L.length} of ${App.d.employees.length} employees`;
+}
+/* Everything one person holds: add, open or remove items. */
+const assetData = (a, ch) => ({ id: a.id, code: a.code, type: a.type, name: a.name, serial: a.serial, purchase_date: a.purchase_date, status: a.status, employee_id: a.employee_id, ...ch });
+function holdSheet(id) {
+  const e = App.E.get(id), L = App.d.assets.filter(a => a.employee_id === id), on = e.status === 'Active', free = App.d.assets.filter(a => a.employee_id !== id && a.status !== 'Retired').sort((x, y) => (x.status === 'In Store' ? 0 : 1) - (y.status === 'In Store' ? 0 : 1));
+  const pick = (a) => `${a.type} ${a.name} ${a.code} ${a.serial}`.replace(/\s+/g, ' ').trim() + ` (${nameOf(a.employee_id) || a.status}) #${a.id}`;
+  const m = sheet(esc(e.name), `${L.length} asset${L.length === 1 ? '' : 's'}${e.department ? ' · ' + esc(e.department) : ''}`, `${L.length ? `<div class="hold">${L.map(a => `<div class="hold-row"><div class="as-ico">${icon(TYPE_ICON[a.type] || 'box')}</div><div class="spacer"><b>${esc(label(a))}</b><div class="small muted">${esc(sub(a))}</div><div class="small">${isChecked(a) ? 'Checked' : 'Not checked'}${App.openReq.has(a.id) ? ' · request open' : ''}</div></div><button class="btn sm" data-open="${a.id}">Edit</button><select class="inline-sel" data-rm="${a.id}" aria-label="Remove ${esc(label(a))}"><option value="">Remove…</option><option value="In Store">Back to store</option><option value="Unaccounted">Lost or not found</option><option value="Retired">Retired</option></select></div>`).join('')}</div>` : '<p class="muted" style="margin-top:0">No assets yet.</p>'}
+    ${on ? `<div class="field" style="margin:18px 0 0"><label class="lbl" for="f-add">Add an asset</label><div class="row" style="flex-wrap:nowrap"><input class="input" id="f-add" list="free" autocomplete="off" placeholder="Search by name, code or serial"><button class="btn primary" id="give">Add</button></div><datalist id="free">${free.map(a => `<option value="${esc(pick(a))}">`).join('')}</datalist><p class="hint">Items in store are listed first. Choosing something a colleague holds moves it here.</p><button class="btn sm" id="fresh">${icon('plus')}Create a new asset</button></div>` : '<p class="hint">This person has exited, so nothing can be added.</p>'}`, '<button class="btn primary" data-close>Done</button>');
+  const again = (ok) => ok && holdSheet(id);
+  $$('[data-open]', m.el).forEach(b => b.onclick = () => { m.close(); assetSheet(App.A.get(+b.dataset.open), e); });
+  $$('[data-rm]', m.el).forEach(x => x.onchange = async () => { const a = App.A.get(+x.dataset.rm), to = x.value; x.value = ''; if (!to) return; if (await confirmDialog(`${label(a)} will leave ${e.name}'s name and be marked ${to}. Its history is kept.`, 'Remove')) act($('[data-close].primary', m.el), () => DB.saveAsset(assetData(a, { status: to, employee_id: null })), 'Asset removed').then(again); });
+  if (!on) return;
+  $('#give', m.el).onclick = async (ev) => {
+    const b = ev.currentTarget, a = App.A.get(+(val(m.el, '#f-add').match(/#(\d+)$/) || [])[1]); if (!a || a.employee_id === id) return toast('Please choose an asset from the list.', 'err');
+    if (a.employee_id && !await confirmDialog(`${label(a)} is with ${nameOf(a.employee_id)}. Move it to ${e.name}?`, 'Move it', false)) return;
+    act(b, () => DB.saveAsset(assetData(a, { status: 'Assigned', employee_id: id })), 'Asset added').then(again);
+  };
+  $('#fresh', m.el).onclick = () => { m.close(); assetSheet(null, e); };
 }
 function employeeSheet(e) {
   const x = e || { role: 'employee', status: 'Active' }, adm = App.me.role === 'admin', self = e && e.id === App.me.id, F = (id, l, v, t = 'text', r = '') => `<div class="field"><label class="lbl" for="${id}">${l}</label><input class="input" id="${id}" type="${t}" maxlength="120" value="${esc(v)}" ${r}></div>`;
   const lock = self || (!adm && x.role !== 'employee');
-  const m = sheet(e ? 'Edit employee' : 'Add employee', '', `<div class="grid2">${F('f-name', 'Full name <span class="req">*</span>', x.name)}${F('f-id', 'Employee ID', x.emp_code)}</div>${F('f-email', 'Company Google email', x.email, 'email', lock ? 'disabled' : '')}<div class="grid2">${F('f-dep', 'Department', x.department)}${F('f-des', 'Designation', x.designation)}</div><div class="grid2">${F('f-join', 'Joining date', x.joined_on, 'date')}
+  const m = sheet(e ? 'Edit employee' : 'Add employee', '', `<div class="grid2">${F('f-name', 'Full name <span class="req">*</span>', x.name)}${F('f-id', 'Employee ID' + (e ? '' : ' <span class="req">*</span>'), x.emp_code)}</div>${F('f-email', 'Company Google email', x.email, 'email', lock ? 'disabled' : '')}<div class="grid2">${F('f-dep', 'Department', x.department)}${F('f-des', 'Designation', x.designation)}</div><div class="grid2">${F('f-join', 'Joining date', x.joined_on, 'date')}
     <div class="field"><label class="lbl" for="f-role">Access</label><select class="input" id="f-role" ${adm && !self ? '' : 'disabled'}>${Object.entries(ROLE).map(([k, v]) => `<option value="${k}" ${k === x.role ? 'selected' : ''}>${v}</option>`).join('')}</select><p class="hint">Procurement can manage assets and employees. Only an Admin can approve requests and change access.</p></div></div>
     <div class="field"><label class="lbl" for="f-st">Status</label><select class="input" id="f-st" ${self ? 'disabled' : ''}>${['Active', 'Exited'].map(s => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select><p class="hint">Someone can only be marked Exited once all their assets are returned or moved.</p></div>`, '<button class="btn" data-close>Cancel</button><button class="btn primary" id="go">Save</button>');
-  $('#go', m.el).onclick = (ev) => act(ev.currentTarget, async () => { const em = val(m.el, '#f-email'); must(!em || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em), 'Please check the email address.'); return DB.saveEmployee({ id: e ? e.id : null, name: val(m.el, '#f-name'), emp_code: val(m.el, '#f-id'), email: em, department: val(m.el, '#f-dep'), designation: val(m.el, '#f-des'), joined_on: val(m.el, '#f-join') || null, role: val(m.el, '#f-role'), status: val(m.el, '#f-st') }); }, 'Employee saved');
+  let nid = null;
+  $('#go', m.el).onclick = (ev) => act(ev.currentTarget, async () => { const em = val(m.el, '#f-email'); must(!em || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em), 'Please check the email address.'); must(e || val(m.el, '#f-id'), 'Please enter the Employee ID.'); nid = await DB.saveEmployee({ id: e ? e.id : null, name: val(m.el, '#f-name'), emp_code: val(m.el, '#f-id'), email: em, department: val(m.el, '#f-dep'), designation: val(m.el, '#f-des'), joined_on: val(m.el, '#f-join') || null, role: val(m.el, '#f-role'), status: val(m.el, '#f-st') }); }, e ? 'Employee saved' : 'Employee added. They reach the Google Sheet within 5 minutes.').then(ok => { if (ok && !e && nid) holdSheet(+nid); });
 }
 
 /* ---------- ADMIN: settings and import ---------- */
 function renderSetup(main) {
   const S = App.d.settings; main.className = 'wrap';
-  main.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>Asset checks and importing from Google Sheets.</p></div></div><div class="settings-grid">
+  main.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>Only people with full access can open this page.</p></div></div><div class="settings-grid">
+    <section class="card pad"><div class="section-h"><div class="ico">${icon('lock')}</div><h3>Who has access</h3></div><p class="small muted" style="margin-top:0"><b>Admin</b> has full access. <b>Procurement</b> can manage assets and employees, but cannot approve requests or open Settings. Everyone else sees only My assets.</p>
+      <div class="hold">${App.d.employees.filter(e => e.role !== 'employee').sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name)).map(e => `<div class="hold-row"><div class="spacer"><b>${esc(e.name)}</b><div class="small muted">${esc(e.email || 'No email')}</div></div>${e.id === App.me.id ? '<span class="small muted">Admin (you)</span>' : `<select class="inline-sel" data-acc="${e.id}" aria-label="Access for ${esc(e.name)}"><option value="admin" ${e.role === 'admin' ? 'selected' : ''}>Admin</option><option value="procurement" ${e.role === 'procurement' ? 'selected' : ''}>Procurement</option><option value="employee">Remove access</option></select>`}</div>`).join('')}</div>
+      <div class="field" style="margin:16px 0 0"><label class="lbl" for="ac-who">Give someone access</label><input class="input" id="ac-who" list="ac-l" autocomplete="off" placeholder="Start typing a name"><datalist id="ac-l">${App.d.employees.filter(e => e.role === 'employee' && e.status === 'Active').map(p => `<option value="${esc(personLabel(p))}">`).join('')}</datalist><div class="row" style="margin-top:10px"><select class="input" id="ac-role" aria-label="Access level" style="flex:1"><option value="admin">Admin (full access)</option><option value="procurement">Procurement</option></select><button class="btn primary" id="ac-go">Give access</button></div></div></section>
+    <section class="card pad"><div class="section-h"><div class="ico">${icon('check')}</div><h3>Approvals</h3></div><label class="switch"><input type="checkbox" id="ha" ${S.handover_approval === false ? '' : 'checked'}><span class="track"></span>Handovers need Admin approval</label><p class="hint">When this is off, an asset moves as soon as the colleague accepts it. Corrections, new items and returns always need approval.</p>
+      <div class="section-h" style="margin-top:24px"><div class="ico">${icon('table')}</div><h3>Google Sheet</h3></div><p class="small" style="margin:0">Last synced: <b>${S.last_sync ? `${fmtDate(S.last_sync)} (${ago(S.last_sync)})` : 'Not yet'}</b></p>${S.last_sync && Date.now() - new Date(S.last_sync) > HOUR ? '<p class="demo-hint" style="margin-bottom:0">The sheet has not synced for over an hour. In the sheet, choose Asset Desk, then Sync now.</p>' : '<p class="hint">Employees sync both ways every 5 minutes. Assets are copied to the Asset Desk (live) tab.</p>'}</section>
+    <section class="card pad"><div class="section-h"><div class="ico">${icon('box')}</div><h3>Asset types</h3></div><label class="lbl" for="ty">One per line</label><textarea class="input" id="ty" style="min-height:190px">${esc((S.types || TYPES).join('\n'))}</textarea><p class="hint">Removing a type does not change assets that already use it.</p><button class="btn primary" id="tys">Save types</button></section>
+    <section class="card pad"><div class="section-h"><div class="ico">${icon('download')}</div><h3>Download records</h3></div><p class="small muted" style="margin-top:0">Your database plan has no automatic backups, so keep a copy every month. Photos are not included.</p><div class="row"><button class="btn" id="d1">Employees</button><button class="btn" id="d2">Requests</button><button class="btn" id="d3">Asset history</button></div><p class="hint">For assets, use Export CSV on the Assets page.</p></section>
     <section class="card pad"><div class="section-h"><div class="ico">${icon('clock')}</div><h3>Asset check</h3></div><p class="small muted" style="margin-top:0">Moving the start date to today begins a new round: everyone is asked to check their assets again.</p><div class="grid2"><div class="field"><label class="lbl" for="c1">Start date</label><input type="date" class="input" id="c1" value="${esc(S.cycle_start)}"></div><div class="field"><label class="lbl" for="c2">Due date</label><input type="date" class="input" id="c2" value="${esc(S.cycle_due)}"></div></div><button class="btn primary" id="cs">Save dates</button></section>
     <section class="card pad"><div class="section-h"><div class="ico">${icon('upload')}</div><h3>Import from Google Sheets</h3></div><p class="small muted" style="margin-top:0">In your sheet, open each tab and use File, Download, CSV. If you add an Email column to the Employee List first, sign-in emails come in too.</p>
       <div class="field"><label class="lbl" for="i1">Employee List (.csv)</label><input type="file" class="input" id="i1" accept=".csv,text/csv"></div><div class="field"><label class="lbl" for="i2">Assets List (.csv)</label><input type="file" class="input" id="i2" accept=".csv,text/csv"></div><button class="btn primary" id="ip">Preview import</button><div id="iv" style="margin-top:16px"></div></section></div>`;
+  $$('[data-acc]').forEach(x => x.onchange = async () => { const e = App.E.get(+x.dataset.acc), to = x.value; if (await confirmDialog(to === 'employee' ? `${e.name} will only see My assets.` : `${e.name} will have ${ROLE[to]} access.`, 'Change access', to === 'employee')) act($('#ac-go'), () => DB.setAccess(e.id, to), 'Access updated').then(ok => ok || (x.value = e.role)); else x.value = e.role; });
+  $('#ac-go').onclick = async (ev) => { const b = ev.currentTarget, e = findPerson(App.d.employees.filter(p => p.status === 'Active' && p.role === 'employee'), $('#ac-who').value), to = $('#ac-role').value; if (!e) return toast('Please choose a person from the list.', 'err'); if (await confirmDialog(to === 'admin' ? `${e.name} will have full access, including approvals, Settings and giving access to others.` : `${e.name} will be able to manage all assets and employees.`, 'Give access', false)) act(b, () => DB.setAccess(e.id, to), 'Access given'); };
+  $('#ha').onchange = async (ev) => { const x = ev.currentTarget; try { await DB.saveSettings({ handover_approval: x.checked }); S.handover_approval = x.checked; toast('Saved', 'ok', '', 1800); } catch (e) { x.checked = !x.checked; toast(e.message, 'err', 'Not saved'); } };
+  $('#tys').onclick = (ev) => act(ev.currentTarget, async () => { const t = [...new Set($('#ty').value.split('\n').map(x => x.trim()).filter(Boolean))]; must(t.length, 'Keep at least one asset type.'); return DB.saveSettings({ types: t }); }, 'Types saved');
+  $('#d1').onclick = () => csv('employees', ['ID', 'Full Name', 'Email', 'Department', 'Designation', 'Access', 'Status', 'Joining date'], App.d.employees.map(e => [e.emp_code, e.name, e.email, e.department, e.designation, ROLE[e.role], e.status, e.joined_on]));
+  $('#d2').onclick = () => csv('requests', ['Request', 'Kind', 'From', 'To', 'Asset', 'Details', 'Condition', 'Note', 'Status', 'Decided by', 'Reply', 'Created'], App.d.requests.map(r => [r.id, KIND[r.kind], nameOf(r.from_employee), nameOf(r.to_employee), sub(App.A.get(r.asset_id)), wants(r), r.condition, r.note, r.status, r.decided_by, r.decision_note, r.created_at]));
+  $('#d3').onclick = async () => { try { const H = await DB.allHistory(); csv('asset-history', ['When', 'Asset Code', 'Type', 'Serial No', 'By', 'What happened'], H.map(h => { const a = App.A.get(h.asset_id) || {}; return [h.at, a.code, a.type, a.serial, h.by_name, h.text]; })); } catch (e) { toast(e.message, 'err', 'Download failed'); } };
   $('#cs').onclick = async (e) => { const a = $('#c1').value, b = $('#c2').value, btn = e.currentTarget; if (!a || !b) return toast('Please fill in both dates.', 'err'); if (a > S.cycle_start && !await confirmDialog('Anything checked before the new start date will need checking again.', 'Start new round', false)) return; act(btn, () => DB.saveCycle(a, b), 'Dates saved'); };
   $('#ip').onclick = async () => {
     try {
