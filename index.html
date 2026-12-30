@@ -486,6 +486,13 @@ body[data-area="office"] .toast{border-radius:20px;-webkit-backdrop-filter:var(-
 body[data-area="office"] .badge-count{box-shadow:none}
 @media (max-width:820px){body[data-area="office"] table.grid tr{background:var(--glass-sheen),var(--glass);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border:1px solid var(--glass-edge);border-radius:22px;box-shadow:var(--glass-hi),var(--glass-drop)}}
 @media print{body[data-area="office"]{background:#fff}body[data-area="office"]::before{display:none}body[data-area="office"] .card{background:#fff!important;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}}
+.open-box{border:1px solid var(--warn-soft);background:color-mix(in srgb, var(--warn-soft) 60%, transparent);border-radius:14px;padding:12px 14px}
+.open-h{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;margin-bottom:6px;color:var(--warn)}
+.open-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid color-mix(in srgb, var(--warn) 18%, transparent)}
+.open-row:first-of-type{border-top:0}.open-row .btn{margin-left:auto;flex:none}
+.open-t{font-weight:650;font-size:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.open-s{overflow:hidden;text-overflow:ellipsis}
+.metoo-pill{color:#b45309;background:var(--warn-soft);border-color:#f8dfb4}
+html[data-theme="dark"] .metoo-pill{color:#fbbf5a}
 #print-root{display:none}
 .hero-logo{height:30px;width:auto;display:block;margin-bottom:14px;position:relative;z-index:1}
 .form-hero.brand-hero{background:radial-gradient(420px 220px at 100% 0,rgba(39,174,96,.35),transparent 70%),linear-gradient(150deg,#262b28,#121614 75%)}
@@ -583,12 +590,15 @@ const DEFAULT_SETTINGS = {
     contact: 'optional',     // required | optional | hidden
     photo: 'optional',       // optional | hidden
     priority: 'show',        // show | hide (hidden: every ticket is Medium)
-    categories: null         // null = all; else the list of category names offered
+    categories: null,        // null = all; else the list of category names offered
+    showOpen: 'show'         // show | hide: "Already reported here?" list with a Me too button
   },
   slaHours: { High: 4, Medium: 24, Low: 72 },          // target time to resolve
   responseHours: { High: 1, Medium: 4, Low: 8 },       // target time to first response (shown to employees)
   notify: {
-    emailjs: { enabled: false, serviceId: '', templateId: '', publicKey: '', toEmail: '' },
+    emailjs: { enabled: false, serviceId: '', templateId: '', publicKey: '', toEmail: '',
+               reporterOnResolve: false, resolvedTemplateId: '' },   // "your issue is fixed" email to the reporter
+    telegram: { enabled: false, botToken: '', chatId: '', onlyHigh: true },   // instant phone alerts
     webhook: { enabled: false, url: '', format: 'auto' },  // auto | slack | teams | discord | generic
     inApp: { sound: true, browser: false }
   }
@@ -933,6 +943,17 @@ const LocalAdapter = {
     if (i < 0) throw new Error('Ticket not found');
     list[i] = { ...list[i], ...patch }; this._write(list); this._emit({ kind: 'update', ticket: clone(list[i]) });
   },
+  async openInArea(loc) {   // public: open tickets in one area, without reporter details
+    return this._read().filter(t => t.location === loc && !DONE.has(t.status)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5)
+      .map(t => ({ id: t.id, category: t.category, status: t.status, createdAt: t.createdAt, summary: (t.description || '').slice(0, 80), meToo: t.meToo || 0 }));
+  },
+  async addMeToo(id) {
+    const list = this._read().slice(); const i = list.findIndex(t => t.id === id);
+    if (i < 0 || DONE.has(list[i].status)) return 0;
+    const now = nowIso();
+    list[i] = { ...list[i], meToo: (list[i].meToo || 0) + 1, updatedAt: now, history: (list[i].history || []).concat([{ at: now, text: 'Someone else reported this too' }]) };
+    this._write(list); this._emit({ kind: 'update', ticket: clone(list[i]) }); return list[i].meToo;
+  },
   async deleteTickets(ids) {
     const set = new Set(ids); this._write(this._read().filter(t => !set.has(t.id)));
     ids.forEach(id => this._emit({ kind: 'delete', id }));
@@ -968,16 +989,16 @@ const SupabaseAdapter = {
     return { type: t.type, created_at: t.createdAt, updated_at: t.updatedAt, location: t.location, category: t.category, priority: t.priority,
       impact: t.impact || null, description: t.description, photo: t.photo || null, reporter_name: t.reporterName || null,
       reporter_contact: t.reporterContact || null, anonymous: !!t.anonymous, assigned_to: t.assignedTo || null, status: t.status,
-      resolved_at: t.resolvedAt || null, first_response_at: t.firstResponseAt || null, notes: t.notes || [], history: t.history || [] };
+      resolved_at: t.resolvedAt || null, first_response_at: t.firstResponseAt || null, notes: t.notes || [], history: t.history || [], me_too: t.meToo || 0 };
   },
   fromRow(r) {
     return { id: r.id, type: r.type, createdAt: r.created_at, updatedAt: r.updated_at, location: r.location, category: r.category, priority: r.priority,
       impact: r.impact || '', description: r.description || '', photo: r.photo || null, reporterName: r.reporter_name || '', reporterContact: r.reporter_contact || '',
       anonymous: !!r.anonymous, assignedTo: r.assigned_to || '', status: r.status, resolvedAt: r.resolved_at, firstResponseAt: r.first_response_at,
-      notes: r.notes || [], history: r.history || [] };
+      notes: r.notes || [], history: r.history || [], meToo: r.me_too || 0 };
   },
   patchToRow(p) {
-    const map = { assignedTo: 'assigned_to', resolvedAt: 'resolved_at', firstResponseAt: 'first_response_at', updatedAt: 'updated_at', reporterName: 'reporter_name', reporterContact: 'reporter_contact' };
+    const map = { assignedTo: 'assigned_to', resolvedAt: 'resolved_at', firstResponseAt: 'first_response_at', updatedAt: 'updated_at', reporterName: 'reporter_name', reporterContact: 'reporter_contact', meToo: 'me_too' };
     const out = {}; for (const k in p) out[map[k] || k] = p[k]; return out;
   },
   async init() {
@@ -1000,6 +1021,12 @@ const SupabaseAdapter = {
     return { ...t, id: r.ticket_id, createdAt: r.ticket_created_at || t.createdAt };
   },
   async updateTicket(id, patch) { const { error } = await this.sb.from('tickets').update(this.patchToRow(patch)).eq('id', id); if (error) throw error; },
+  // Needs the 2026-12-30 addition in supabase.sql (get_open_in_area, me_too). Without it the form simply shows no list.
+  async openInArea(loc) {
+    const { data, error } = await this.sb.rpc('get_open_in_area', { p_location: loc }); if (error) throw error;
+    return (data || []).map(r => ({ id: r.id, category: r.category, status: r.status, createdAt: r.created_at, summary: r.summary || '', meToo: r.me_too || 0 }));
+  },
+  async addMeToo(id) { const { data, error } = await this.sb.rpc('me_too', { p_id: id }); if (error) throw error; return data || 0; },
   async deleteTickets(ids) { const { error } = await this.sb.from('tickets').delete().in('id', ids); if (error) throw error; },
   subscribe(cb) {
     this._subs.add(cb);
@@ -1077,6 +1104,8 @@ const FirebaseAdapter = {
     return { ...t, id };
   },
   async updateTicket(id, patch) { const { doc, updateDoc } = this.fs; await updateDoc(doc(this.db, 'tickets', id), patch); },
+  async openInArea() { return []; },        // Firestore rules don't let phones list tickets: feature off on Firebase
+  async addMeToo() { return 0; },
   async deleteTickets(ids) { const { doc, writeBatch } = this.fs; const b = writeBatch(this.db); ids.forEach(id => b.delete(doc(this.db, 'tickets', id))); await b.commit(); },
   subscribe(cb) {
     this._subs.add(cb);
@@ -1101,7 +1130,7 @@ const FirebaseAdapter = {
   },
   async saveSettings(s) {
     const { doc, setDoc } = this.fs;
-    const pub = { orgName: s.orgName, appUrl: s.appUrl, locations: s.locations, responseHours: s.responseHours, notify: s.notify };
+    const pub = { orgName: s.orgName, appUrl: s.appUrl, locations: s.locations, form: s.form, responseHours: s.responseHours, notify: s.notify };
     const priv = { slaHours: s.slaHours };
     await setDoc(doc(this.db, 'config', 'public'), pub); await setDoc(doc(this.db, 'config', 'private'), priv);
   },
@@ -1218,6 +1247,45 @@ async function sendWebhook(t, settings) {
     return `Posted to ${format} webhook in no-cors mode (reply unreadable — confirm it arrived)`;
   }
 }
+/** Telegram bot message (instant phone alert). Form-encoded POST: a CORS "simple request", so phones can send it directly. */
+async function sendTelegram(t, settings) {
+  const c = settings.notify.telegram;
+  if (!/^\d+:[\w-]{20,}$/.test(c.botToken || '')) throw new Error('Telegram bot token looks wrong (it should look like 123456789:AAH…).');
+  if (!/^-?\d+$/.test(String(c.chatId || '').trim())) throw new Error('Telegram chat ID should be a number, e.g. 123456789.');
+  const who = t.anonymous ? 'Anonymous' : [t.reporterName, t.reporterContact].filter(Boolean).join(' · ') || '—';
+  const text = `${t.priority === 'High' ? '🚨' : '🛎️'} ${t.priority} · ${t.id}\n${t.category} @ ${t.location}\n\n${t.description}\n\nReported by: ${who}\nOpen: ${ticketLink(t, settings)}`;
+  const url = 'https://api.telegram.org/bot' + c.botToken + '/sendMessage';
+  const body = new URLSearchParams({ chat_id: String(c.chatId).trim(), text, disable_web_page_preview: 'true' });
+  try {
+    const r = await fetch(url, { method: 'POST', body, keepalive: true });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error('Telegram: ' + (j.description || r.status) + (/chat not found/i.test(j.description || '') ? ' (send your bot a message first, then check the chat ID)' : ''));
+    return 'Sent to Telegram';
+  } catch (e) {
+    if (!(e instanceof TypeError)) throw e;
+    await fetch(url, { method: 'POST', mode: 'no-cors', body, keepalive: true });   // reply unreadable, message still delivered
+    return 'Sent to Telegram (check your phone)';
+  }
+}
+/** "Your issue is fixed" email to the reporter (EmailJS, second template). */
+const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim());
+async function sendResolvedEmail(t, settings, toOverride) {
+  const c = settings.notify.emailjs;
+  if (!c.serviceId || !c.resolvedTemplateId || !c.publicKey) throw new Error('Add the Service ID, Public key and the "resolved" Template ID first.');
+  const to = toOverride || t.reporterContact;
+  if (!isEmail(to)) throw new Error('No email address on this ticket.');
+  const lastNote = (t.notes || []).slice(-1)[0];
+  const base = (settings.appUrl || (location.origin + location.pathname)).replace(/[?#].*$/, '');
+  const params = {
+    to_email: to, subject: `Fixed: your request ${t.id} (${t.category})`, ticket_id: t.id, reporter_name: t.reporterName || 'there',
+    location: t.location, category: t.category, description: t.description, resolution: lastNote ? lastNote.text : 'The issue has been resolved.',
+    resolved_at: fmtDate(t.resolvedAt || nowIso()), status_link: `${base}?view=status&id=${encodeURIComponent(t.id)}`, org_name: settings.orgName
+  };
+  const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ service_id: c.serviceId, template_id: c.resolvedTemplateId, user_id: c.publicKey, template_params: params }) });
+  if (!res.ok) throw new Error(`EmailJS ${res.status}: ${await res.text()}`);
+  return 'Resolved email sent to ' + to;
+}
 /** Called after every successful submission. Never blocks or fails the employee's submit. */
 async function dispatchNotifications(t, settings, { test = false } = {}) {
   const results = [];
@@ -1229,6 +1297,7 @@ async function dispatchNotifications(t, settings, { test = false } = {}) {
   const jobs = [];
   if (n.emailjs.enabled) jobs.push(run('EmailJS', () => sendEmailJS(t, settings)));
   if (n.webhook.enabled) jobs.push(run('Webhook', () => sendWebhook(t, settings)));
+  if (n.telegram && n.telegram.enabled && (!n.telegram.onlyHigh || t.priority === 'High' || test)) jobs.push(run('Telegram', () => sendTelegram(t, settings)));
   await Promise.all(jobs);
   return results;
 }
@@ -1379,7 +1448,13 @@ const App = {
     const before = { ...t };
     Object.assign(t, p);                         // optimistic update
     try { await DB.updateTicket(id, p); }
-    catch (e) { Object.assign(t, before); toast(e.message, 'err', 'Update failed'); this.refreshView(); }
+    catch (e) { Object.assign(t, before); toast(e.message, 'err', 'Update failed'); this.refreshView(); return; }
+    // "Your issue is fixed" email to the reporter, once, when the ticket first becomes Resolved or Closed
+    const E = this.settings.notify.emailjs;
+    if (patch.status && DONE.has(patch.status) && !DONE.has(before.status) && E.reporterOnResolve && isEmail(t.reporterContact)) {
+      try { const msg = await sendResolvedEmail(t, this.settings); NotifyLog.add('Resolved email', true, t.id + ' · ' + msg); toast('Reporter emailed: ' + t.reporterContact, 'ok', '', 3500); }
+      catch (e) { NotifyLog.add('Resolved email', false, t.id + ' · ' + e.message); toast(e.message, 'err', 'Resolved email not sent'); }
+    }
   },
 
   openTicket(id) {
@@ -1476,6 +1551,7 @@ function renderForm(root, presetLoc) {
         <div class="chips" role="group" aria-labelledby="loc-lbl">${locs.map(l => `<button type="button" class="chip" aria-pressed="false" data-loc="${esc(l)}">${esc(l)}</button>`).join('')}<button type="button" class="chip" aria-pressed="false" id="loc-other-chip">Other…</button></div>
         <input class="input hidden" id="f-loc-other" style="margin-top:10px" placeholder="Type the location" maxlength="80" aria-label="Other location">
         <div class="field-err">Please choose where the problem is.</div>
+        <div id="open-here" class="hidden" style="margin-top:14px"></div>
       </div>
 
       <div class="field" id="fld-cat">
@@ -1513,12 +1589,39 @@ function renderForm(root, presetLoc) {
   const form = $('#req-form');
   const other = $('#f-loc-other');
   const otherChip = $('#loc-other-chip');
-  const setLoc = (v) => {
+  let setLoc = (v) => {
     state.location = v;
     $$('.chip[data-loc]').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.loc === v)));
     otherChip.setAttribute('aria-pressed', 'false'); other.classList.add('hidden');
     $('#fld-loc').classList.remove('invalid');
   };
+  // "Already reported here?": open tickets in the chosen area, with a Me too button
+  let meToo = []; try { meToo = JSON.parse(localStorage.getItem('officedesk.metoo') || '[]'); } catch { meToo = []; }
+  let openSeq = 0;
+  const showOpen = async (loc) => {
+    const box = $('#open-here'); if (!box || FM.showOpen === 'hide' || !loc || !DB.openInArea) { box && box.classList.add('hidden'); return; }
+    const seq = ++openSeq; let list = [];
+    try { list = await DB.openInArea(loc); } catch (e) { list = []; }
+    if (seq !== openSeq || state.location !== loc) return;
+    if (!list.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="open-box"><div class="open-h">${icon('alert')} Already reported in ${esc(loc)}</div>
+      <div class="tiny muted" style="margin:-4px 0 8px">If your problem is listed, tap <b>Me too</b> instead of reporting it again.</div>
+      ${list.map(o => `<div class="open-row"><div style="min-width:0"><div class="open-t">${esc(o.category)} <span class="pill ${statusCls(o.status)}">${esc(o.status)}</span></div>
+        <div class="tiny muted open-s">${esc(o.summary)}${o.summary.length >= 80 ? '…' : ''} · ${ago(o.createdAt)}</div></div>
+        <button type="button" class="btn sm metoo" data-id="${esc(o.id)}" ${meToo.includes(o.id) ? 'disabled' : ''}>${meToo.includes(o.id) ? '✓ Added' : '👍 Me too'}${o.meToo ? ` <span class="muted">(${o.meToo + 1})</span>` : ''}</button></div>`).join('')}</div>`;
+    box.classList.remove('hidden');
+    $$('.metoo', box).forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Adding…';
+      try {
+        const n = await DB.addMeToo(b.dataset.id);
+        meToo.push(b.dataset.id); try { localStorage.setItem('officedesk.metoo', JSON.stringify(meToo.slice(-50))); } catch { /* ignore */ }
+        b.textContent = '✓ Added';
+        toast(n > 0 ? `Thanks! ${n + 1} people have now reported this.` : 'Thanks, noted.', 'ok', 'Me too', 4000);
+      } catch (e) { b.disabled = false; b.textContent = '👍 Me too'; toast('Could not add you just now. Please try again.', 'err'); }
+    });
+  };
+  const setLocBase = setLoc;
+  setLoc = (v) => { setLocBase(v); showOpen(v); };
   if (state.location) setLoc(state.location);
   $$('.chip[data-loc]').forEach(c => c.onclick = () => setLoc(c.dataset.loc));
   otherChip.onclick = () => {
@@ -1811,7 +1914,7 @@ function renderTicketsBody() {
       const od = isOverdue(t);
       return `<tr data-id="${esc(t.id)}" class="${App.selected.has(t.id) ? 'sel' : ''} ${App.flashIds.has(t.id) ? 'flash' : ''}">
         <td data-label="Select" class="cb-cell"><input type="checkbox" class="sel-one" aria-label="Select ${esc(t.id)}" ${App.selected.has(t.id) ? 'checked' : ''}></td>
-        <td data-label="Ticket"><a href="#" class="tid" data-open="${esc(t.id)}">${esc(t.id)}</a>${App.unread.includes(t.id) ? ' <span class="pill s-open nodot" style="font-size:10px">NEW</span>' : ''}${od ? '<div style="margin-top:4px"><span class="pill overdue nodot" title="Past SLA target">Overdue</span></div>' : ''}</td>
+        <td data-label="Ticket"><a href="#" class="tid" data-open="${esc(t.id)}">${esc(t.id)}</a>${App.unread.includes(t.id) ? ' <span class="pill s-open nodot" style="font-size:10px">NEW</span>' : ''}${t.meToo ? `<div style="margin-top:4px"><span class="pill metoo-pill nodot" title="${t.meToo} more people reported this">👍 +${t.meToo}</span></div>` : ''}${od ? '<div style="margin-top:4px"><span class="pill overdue nodot" title="Past SLA target">Overdue</span></div>' : ''}</td>
         <td data-label="Type"><span class="pill ${TYPE_META[t.type].cls} nodot">${TYPE_META[t.type].label}</span></td>
         <td data-label="Date / time" style="white-space:nowrap">${fmtDate(t.createdAt)}<div class="tiny muted">${ago(t.createdAt)}</div></td>
         <td data-label="Location">${esc(t.location)}</td>
@@ -1903,7 +2006,7 @@ function openTicketModal(t) {
         <div><label class="lbl" for="m-prio">Priority</label><select class="input" id="m-prio">${PRIORITIES.map(p => `<option ${p === t.priority ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
         <div><span class="lbl">SLA target</span><div style="padding-top:10px;font-weight:600">${fmtDate(new Date(slaDue(t)).toISOString())} ${breachedSla(t) ? '<span class="pill p-high nodot">Breached</span>' : '<span class="pill p-low nodot">On track</span>'}</div></div>
       </div>
-      <dl class="kv" style="margin-top:0"><dt>Location</dt><dd>${esc(t.location)}</dd><dt>Category</dt><dd>${esc(t.category)}${t.impact ? ' · ' + esc(t.impact) : ''}</dd>
+      <dl class="kv" style="margin-top:0"><dt>Location</dt><dd>${esc(t.location)}</dd><dt>Category</dt><dd>${esc(t.category)}${t.impact ? ' · ' + esc(t.impact) : ''}</dd>${t.meToo ? `<dt>Also reported by</dt><dd>${t.meToo} more ${t.meToo === 1 ? 'person' : 'people'} (Me too)</dd>` : ''}
         <dt>Submitted</dt><dd>${fmtDate(t.createdAt)} (${ago(t.createdAt)})</dd>
         <dt>Reporter</dt><dd>${t.anonymous ? 'Anonymous' : `${esc(t.reporterName || '—')} ${t.reporterContact ? `· <a href="${t.reporterContact.includes('@') ? 'mailto:' : 'tel:'}${esc(t.reporterContact)}">${esc(t.reporterContact)}</a>` : ''}`}</dd>
         ${t.resolvedAt ? `<dt>Resolved</dt><dd>${fmtDate(t.resolvedAt)} · took ${fmtDur(resolutionMs(t))}</dd>` : ''}</dl>
@@ -2088,6 +2191,10 @@ function renderSettings(main) {
         <div class="grid2">${inp('notify.emailjs.serviceId', 'Service ID', 'placeholder="service_xxxxxxx"')}${inp('notify.emailjs.templateId', 'Template ID', 'placeholder="template_xxxxxxx"')}</div>
         <div class="grid2">${inp('notify.emailjs.publicKey', 'Public key', 'placeholder="xxxxxxxxxxxxxxx"')}${inp('notify.emailjs.toEmail', 'Admin notification email', 'type="email" placeholder="facilities@company.com"', 'Sent as {{to_email}} — set the template\'s "To" field to {{to_email}}.')}</div>
         <p class="hint" style="margin-top:0">Template variables: <span class="mono">{{subject}} {{ticket_id}} {{ticket_type}} {{priority}} {{impact}} {{location}} {{category}} {{description}} {{reporter_name}} {{reporter_contact}} {{created_at}} {{admin_link}} {{message}}</span></p>
+        <div style="border-top:1px solid var(--line);margin:6px 0 14px"></div>
+        ${sw('notify.emailjs.reporterOnResolve', 'Email the reporter when their ticket is Resolved')}
+        <div class="grid2" style="align-items:end">${inp('notify.emailjs.resolvedTemplateId', '"Resolved" Template ID', 'placeholder="template_xxxxxxx"')}<div class="field"><button class="btn block" id="s-test-resolved" type="button">${icon('mail')}Send test "resolved" email</button></div></div>
+        <p class="hint" style="margin-top:0">Sent only when the reporter left an email address. Template variables: <span class="mono">{{to_email}} {{subject}} {{reporter_name}} {{ticket_id}} {{location}} {{category}} {{description}} {{resolution}} {{resolved_at}} {{status_link}}</span>. {{resolution}} is your latest admin note.</p>
       </section>
       <section class="card pad">
         <div class="section-h"><span class="ico">${icon('hook')}</span><div><h3>Option 2 · Webhook</h3><div class="card-sub">Slack, Microsoft Teams, Discord, Zapier, Make or n8n.</div></div></div>
@@ -2105,6 +2212,13 @@ function renderSettings(main) {
         <p class="hint">Desktop pop-ups appear while an admin tab is open (even in the background). They are not mobile push notifications.</p>
       </section>
       <section class="card pad">
+        <div class="section-h"><span class="ico">${icon('bell')}</span><div><h3>Option 4 · Telegram (phone alerts)</h3><div class="card-sub">An instant message on your phone from your own Telegram bot.</div></div></div>
+        ${sw('notify.telegram.enabled', 'Send Telegram alerts')}<br>
+        ${sw('notify.telegram.onlyHigh', 'Only for High priority tickets')}
+        <div class="grid2">${inp('notify.telegram.botToken', 'Bot token', 'type="password" autocomplete="off" placeholder="123456789:AAH…"', 'From @BotFather. Keep it private.')}${inp('notify.telegram.chatId', 'Your chat ID', 'inputmode="numeric" placeholder="123456789"', 'From @userinfobot. Message your bot once first.')}</div>
+        <p class="hint" style="margin-top:0">Use <b>Send test notification</b> (top of this page) to check it.</p>
+      </section>
+      <section class="card pad">
         <div class="section-h"><span class="ico">${icon('building')}</span><div><h3>Organization</h3><div class="card-sub">Shown on forms, posters and emails.</div></div></div>
         <div class="grid2">${inp('orgName', 'Company / office name', 'maxlength="60"')}${inp('appUrl', 'Public app URL', 'type="url" placeholder="https://yourname.github.io/officedesk/"', 'Used for QR codes and email links. Blank = current address.')}</div>
         <span class="lbl">SLA targets (hours to resolve)</span>
@@ -2120,6 +2234,7 @@ function renderSettings(main) {
           ${pick('form.contact', 'Email or phone number', [['required', 'Required'], ['optional', 'Optional'], ['hidden', 'Hidden']])}
           ${pick('form.photo', 'Photo', [['optional', 'Optional'], ['hidden', 'Hidden']])}
           ${pick('form.priority', 'Priority', [['show', 'Show (Low / Medium / High)'], ['hide', 'Hide (every ticket is Medium)']])}
+          ${pick('form.showOpen', '"Already reported here?" list', [['show', 'Show, with a Me too button'], ['hide', 'Hide']])}
         </div>
         <span class="lbl">Categories employees can pick</span>
         <div class="row" style="gap:8px 18px;margin-bottom:6px">${ALL_CATEGORIES.map(c => `<label class="switch small"><input type="checkbox" class="s-cat" value="${esc(c.v)}" ${!Array.isArray(S.form.categories) || !S.form.categories.length || S.form.categories.includes(c.v) ? 'checked' : ''}><span class="track"></span>${esc(c.v)}</label>`).join('')}</div>
@@ -2174,6 +2289,8 @@ function renderSettings(main) {
     if (s.notify.emailjs.enabled && (!s.notify.emailjs.serviceId || !s.notify.emailjs.templateId || !s.notify.emailjs.publicKey)) return 'EmailJS needs Service ID, Template ID and Public Key.';
     if (s.notify.webhook.enabled && !/^https:\/\//.test(s.notify.webhook.url)) return 'Webhook URL must start with https://';
     if (s.appUrl && !/^https?:\/\//.test(s.appUrl)) return 'Public app URL must start with https://';
+    if (s.notify.telegram.enabled && (!s.notify.telegram.botToken || !s.notify.telegram.chatId)) return 'Telegram needs the bot token and your chat ID.';
+    if (s.notify.emailjs.reporterOnResolve && !s.notify.emailjs.resolvedTemplateId) return 'Add the "Resolved" Template ID, or turn off emailing the reporter.';
     if (!s.locations.length) return 'Add at least one location.';
     if (Array.isArray(s.form.categories) && !s.form.categories.length) return 'Tick at least one category for the report form.';
     if (!s.form.title) return 'The report form needs a title.';
@@ -2193,19 +2310,28 @@ function renderSettings(main) {
   };
   $('#s-test').onclick = async () => {
     const s = collect(); const err = validate(s); if (err) return toast(err, 'err');
-    const fake = { id: 'TEST-0001', type: 'facility', createdAt: nowIso(), updatedAt: nowIso(), location: 'Pantry – Floor 3', category: 'Pantry Supplies', priority: 'High', impact: '',
+    const fake = { id: 'TEST-0001', type: 'facility', createdAt: nowIso(), updatedAt: nowIso(), location: 'Pantry Area', category: 'Pantry Supplies', priority: 'High', impact: '',
       description: 'This is a test notification from OfficeDesk settings. If you can read this, alerts are working.', photo: null, reporterName: 'OfficeDesk Test', reporterContact: s.notify.emailjs.toEmail || 'test@example.com', anonymous: false, status: 'Open', notes: [], history: [] };
     const btn = $('#s-test'); btn.disabled = true; btn.textContent = 'Sending…';
     if (s.notify.inApp.sound) playChime();
     const shown = s.notify.inApp.browser ? browserNotify(fake) : false;
     if (shown) NotifyLog.add('Browser', true, '[TEST] desktop notification shown');
     else if (s.notify.inApp.browser) NotifyLog.add('Browser', false, '[TEST] permission is "' + ('Notification' in window ? Notification.permission : 'unsupported') + '" — click "Allow notifications"');
-    toast('Test ticket TEST-0001 · Pantry Supplies @ Pantry – Floor 3', 'new', 'In-app alert preview');
+    toast('Test ticket TEST-0001 · Pantry Supplies @ Pantry Area', 'new', 'In-app alert preview');
     const res = await dispatchNotifications(fake, s, { test: true });
     btn.disabled = false; btn.innerHTML = `${icon('bell')}Send test notification`;
-    if (!res.length) toast('EmailJS and webhook are both off — only the in-app alert was tested.', '', 'Test sent');
+    if (!res.length) toast('Email, webhook and Telegram are all off — only the in-app alert was tested.', '', 'Test sent');
     res.forEach(r => toast(r.msg, r.ok ? 'ok' : 'err', r.channel + (r.ok ? ' ✓' : ' failed'), 7000));
     drawLog();
+  };
+  $('#s-test-resolved').onclick = async () => {
+    const s = collect(); const to = s.notify.emailjs.toEmail;
+    if (!isEmail(to)) return toast('Fill in "Admin notification email" first: the test goes there.', 'err');
+    const b = $('#s-test-resolved'); b.disabled = true; b.textContent = 'Sending…';
+    const fake = { id: 'TEST-0001', type: 'facility', location: 'Pantry Area', category: 'Pantry Supplies', description: 'This is a test of the "your issue is fixed" email.', reporterName: 'Test reporter', reporterContact: to, resolvedAt: nowIso(), notes: [{ at: nowIso(), by: 'Admin', text: 'Restocked the coffee beans.' }] };
+    try { const msg = await sendResolvedEmail(fake, s, to); NotifyLog.add('Resolved email', true, '[TEST] ' + msg); toast(msg, 'ok', 'Resolved email ✓', 6000); }
+    catch (e) { NotifyLog.add('Resolved email', false, '[TEST] ' + e.message); toast(e.message, 'err', 'Resolved email failed', 7000); }
+    b.disabled = false; b.innerHTML = `${icon('mail')}Send test "resolved" email`; drawLog();
   };
   $('#s-perm').onclick = async () => {
     try { const p = await Notification.requestPermission(); $('#perm-state').textContent = p; if (p === 'granted') { $('[data-path="notify.inApp.browser"]').checked = true; toast('Browser notifications allowed — remember to Save', 'ok'); } else toast('Permission ' + p + '. You can change it in the browser\'s site settings.', 'err'); }
