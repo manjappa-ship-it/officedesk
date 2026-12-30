@@ -598,7 +598,8 @@ const DEFAULT_SETTINGS = {
   notify: {
     emailjs: { enabled: false, serviceId: '', templateId: '', publicKey: '', toEmail: '',
                reporterOnResolve: false, resolvedTemplateId: '' },   // "your issue is fixed" email to the reporter
-    telegram: { enabled: false, botToken: '', chatId: '', onlyHigh: true },   // instant phone alerts
+    whatsapp: { enabled: false, phone: '', apiKey: '', onlyHigh: true },   // WhatsApp to yourself via CallMeBot (free, personal use)
+    gchat: { enabled: false, url: '', onlyHigh: false },                   // Google Chat space incoming webhook
     webhook: { enabled: false, url: '', format: 'auto' },  // auto | slack | teams | discord | generic
     inApp: { sound: true, browser: false }
   }
@@ -1247,24 +1248,35 @@ async function sendWebhook(t, settings) {
     return `Posted to ${format} webhook in no-cors mode (reply unreadable — confirm it arrived)`;
   }
 }
-/** Telegram bot message (instant phone alert). Form-encoded POST: a CORS "simple request", so phones can send it directly. */
-async function sendTelegram(t, settings) {
-  const c = settings.notify.telegram;
-  if (!/^\d+:[\w-]{20,}$/.test(c.botToken || '')) throw new Error('Telegram bot token looks wrong (it should look like 123456789:AAH…).');
-  if (!/^-?\d+$/.test(String(c.chatId || '').trim())) throw new Error('Telegram chat ID should be a number, e.g. 123456789.');
-  const who = t.anonymous ? 'Anonymous' : [t.reporterName, t.reporterContact].filter(Boolean).join(' · ') || '—';
-  const text = `${t.priority === 'High' ? '🚨' : '🛎️'} ${t.priority} · ${t.id}\n${t.category} @ ${t.location}\n\n${t.description}\n\nReported by: ${who}\nOpen: ${ticketLink(t, settings)}`;
-  const url = 'https://api.telegram.org/bot' + c.botToken + '/sendMessage';
-  const body = new URLSearchParams({ chat_id: String(c.chatId).trim(), text, disable_web_page_preview: 'true' });
+/** Short alert text shared by WhatsApp and Google Chat. */
+function alertText(t, settings, bold) {
+  const B = (x) => bold ? '*' + x + '*' : x;
+  const who = [t.reporterName, t.reporterContact].filter(Boolean).join(' · ') || '—';
+  return `${t.priority === 'High' ? '🚨' : '🛎️'} ${B(t.priority + ' · ' + t.id)}\n${t.category} @ ${t.location}\n\n${t.description}\n\nReported by: ${who}\nOpen: ${ticketLink(t, settings)}`;
+}
+/** WhatsApp message to yourself via CallMeBot. A plain GET, sent no-cors so phones can fire it directly. */
+async function sendWhatsApp(t, settings) {
+  const c = settings.notify.whatsapp;
+  const phone = String(c.phone || '').replace(/[\s()-]/g, '');
+  if (!/^\+\d{8,15}$/.test(phone)) throw new Error('WhatsApp number should start with + and the country code, e.g. +919876543210.');
+  if (!/^\d{4,}$/.test(String(c.apiKey || '').trim())) throw new Error('CallMeBot API key should be the number the bot sent you.');
+  const url = 'https://api.callmebot.com/whatsapp.php?source=web&phone=' + encodeURIComponent(phone) + '&apikey=' + encodeURIComponent(String(c.apiKey).trim()) + '&text=' + encodeURIComponent(alertText(t, settings, true));
+  await fetch(url, { mode: 'no-cors', keepalive: true });
+  return 'Sent to WhatsApp (check your phone)';
+}
+/** Google Chat space message via incoming webhook. */
+async function sendGChat(t, settings) {
+  const url = String(settings.notify.gchat.url || '').trim();
+  if (!/^https:\/\/chat\.googleapis\.com\/v1\/spaces\/[^/]+\/messages\?.*key=.*token=/.test(url)) throw new Error('Google Chat webhook URL looks wrong (it starts with https://chat.googleapis.com/v1/spaces/…).');
+  const body = JSON.stringify({ text: alertText(t, settings, true) });
   try {
-    const r = await fetch(url, { method: 'POST', body, keepalive: true });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || j.ok === false) throw new Error('Telegram: ' + (j.description || r.status) + (/chat not found/i.test(j.description || '') ? ' (send your bot a message first, then check the chat ID)' : ''));
-    return 'Sent to Telegram';
+    const r = await fetch(url, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body });
+    if (!r.ok) throw new Error('Google Chat ' + r.status + ': ' + (await r.text()).slice(0, 200));
+    return 'Posted to Google Chat';
   } catch (e) {
     if (!(e instanceof TypeError)) throw e;
-    await fetch(url, { method: 'POST', mode: 'no-cors', body, keepalive: true });   // reply unreadable, message still delivered
-    return 'Sent to Telegram (check your phone)';
+    await fetch(url, { method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain' }, body });
+    return 'Posted to Google Chat (check the space)';
   }
 }
 /** "Your issue is fixed" email to the reporter (EmailJS, second template). */
@@ -1297,7 +1309,9 @@ async function dispatchNotifications(t, settings, { test = false } = {}) {
   const jobs = [];
   if (n.emailjs.enabled) jobs.push(run('EmailJS', () => sendEmailJS(t, settings)));
   if (n.webhook.enabled) jobs.push(run('Webhook', () => sendWebhook(t, settings)));
-  if (n.telegram && n.telegram.enabled && (!n.telegram.onlyHigh || t.priority === 'High' || test)) jobs.push(run('Telegram', () => sendTelegram(t, settings)));
+  const due = (c) => c && c.enabled && (!c.onlyHigh || t.priority === 'High' || test);
+  if (due(n.whatsapp)) jobs.push(run('WhatsApp', () => sendWhatsApp(t, settings)));
+  if (due(n.gchat)) jobs.push(run('Google Chat', () => sendGChat(t, settings)));
   await Promise.all(jobs);
   return results;
 }
@@ -2212,11 +2226,18 @@ function renderSettings(main) {
         <p class="hint">Desktop pop-ups appear while an admin tab is open (even in the background). They are not mobile push notifications.</p>
       </section>
       <section class="card pad">
-        <div class="section-h"><span class="ico">${icon('bell')}</span><div><h3>Option 4 · Telegram (phone alerts)</h3><div class="card-sub">An instant message on your phone from your own Telegram bot.</div></div></div>
-        ${sw('notify.telegram.enabled', 'Send Telegram alerts')}<br>
-        ${sw('notify.telegram.onlyHigh', 'Only for High priority tickets')}
-        <div class="grid2">${inp('notify.telegram.botToken', 'Bot token', 'type="password" autocomplete="off" placeholder="123456789:AAH…"', 'From @BotFather. Keep it private.')}${inp('notify.telegram.chatId', 'Your chat ID', 'inputmode="numeric" placeholder="123456789"', 'From @userinfobot. Message your bot once first.')}</div>
-        <p class="hint" style="margin-top:0">Use <b>Send test notification</b> (top of this page) to check it.</p>
+        <div class="section-h"><span class="ico">${icon('bell')}</span><div><h3>Option 4 · WhatsApp (phone alerts)</h3><div class="card-sub">A WhatsApp message to your own number, through the free CallMeBot service.</div></div></div>
+        ${sw('notify.whatsapp.enabled', 'Send WhatsApp alerts')}<br>
+        ${sw('notify.whatsapp.onlyHigh', 'Only for High priority tickets')}
+        <div class="grid2">${inp('notify.whatsapp.phone', 'Your WhatsApp number', 'inputmode="tel" placeholder="+919876543210"', 'With + and country code.')}${inp('notify.whatsapp.apiKey', 'CallMeBot API key', 'type="password" autocomplete="off" inputmode="numeric" placeholder="1234567"', 'The number the CallMeBot bot sent you.')}</div>
+        <p class="hint" style="margin-top:0">Free and for personal use: it can only message your own number. Use <b>Send test notification</b> (top of this page) to check it.</p>
+      </section>
+      <section class="card pad">
+        <div class="section-h"><span class="ico">${icon('bell')}</span><div><h3>Option 5 · Google Chat</h3><div class="card-sub">Posts each new ticket into a Google Chat space.</div></div></div>
+        ${sw('notify.gchat.enabled', 'Post to Google Chat')}<br>
+        ${sw('notify.gchat.onlyHigh', 'Only for High priority tickets')}
+        ${inp('notify.gchat.url', 'Webhook URL', 'type="password" autocomplete="off" placeholder="https://chat.googleapis.com/v1/spaces/…"', 'In Google Chat (on a computer): open a space → Apps &amp; integrations → Webhooks → Add.')}
+        <p class="hint" style="margin-top:0">Needs a Google Workspace account with webhooks allowed.</p>
       </section>
       <section class="card pad">
         <div class="section-h"><span class="ico">${icon('building')}</span><div><h3>Organization</h3><div class="card-sub">Shown on forms, posters and emails.</div></div></div>
@@ -2289,7 +2310,8 @@ function renderSettings(main) {
     if (s.notify.emailjs.enabled && (!s.notify.emailjs.serviceId || !s.notify.emailjs.templateId || !s.notify.emailjs.publicKey)) return 'EmailJS needs Service ID, Template ID and Public Key.';
     if (s.notify.webhook.enabled && !/^https:\/\//.test(s.notify.webhook.url)) return 'Webhook URL must start with https://';
     if (s.appUrl && !/^https?:\/\//.test(s.appUrl)) return 'Public app URL must start with https://';
-    if (s.notify.telegram.enabled && (!s.notify.telegram.botToken || !s.notify.telegram.chatId)) return 'Telegram needs the bot token and your chat ID.';
+    if (s.notify.whatsapp.enabled && (!s.notify.whatsapp.phone || !s.notify.whatsapp.apiKey)) return 'WhatsApp needs your number and the CallMeBot API key.';
+    if (s.notify.gchat.enabled && !s.notify.gchat.url) return 'Google Chat needs the webhook URL.';
     if (s.notify.emailjs.reporterOnResolve && !s.notify.emailjs.resolvedTemplateId) return 'Add the "Resolved" Template ID, or turn off emailing the reporter.';
     if (!s.locations.length) return 'Add at least one location.';
     if (Array.isArray(s.form.categories) && !s.form.categories.length) return 'Tick at least one category for the report form.';
@@ -2320,7 +2342,7 @@ function renderSettings(main) {
     toast('Test ticket TEST-0001 · Pantry Supplies @ Pantry Area', 'new', 'In-app alert preview');
     const res = await dispatchNotifications(fake, s, { test: true });
     btn.disabled = false; btn.innerHTML = `${icon('bell')}Send test notification`;
-    if (!res.length) toast('Email, webhook and Telegram are all off — only the in-app alert was tested.', '', 'Test sent');
+    if (!res.length) toast('Email, webhook, WhatsApp and Google Chat are all off — only the in-app alert was tested.', '', 'Test sent');
     res.forEach(r => toast(r.msg, r.ok ? 'ok' : 'err', r.channel + (r.ok ? ' ✓' : ' failed'), 7000));
     drawLog();
   };
