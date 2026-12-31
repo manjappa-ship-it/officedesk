@@ -37,6 +37,10 @@ iframe.off{visibility:hidden}
 #msg{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:24px;background:var(--bg);z-index:2}
 #msg p{margin:0;max-width:44ch}
 #msg a,#msg button{background:#1f8f4e;color:#fff;font-weight:700;border-radius:10px;padding:11px 18px;text-decoration:none}
+#msg img{width:96px;height:96px;animation:spin 2.4s linear infinite}
+#msg b{font-size:17px}#msg .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+@keyframes spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#msg img{animation-duration:12s}}
 #tabs{display:none}
 .folded #side{width:64px}
 .folded #side .txt{display:none}
@@ -85,7 +89,8 @@ function load(k) {
   f.title = a.name; f.allow = 'camera; clipboard-write; fullscreen'; f.className = 'off'; f.src = a.start;
   f.onload = () => {
     a.ready = run(k, 'typeof App') === 'object';
-    if (a.ready) hook(k);
+    a.painted = a.slow = false; clearTimeout(a.timer);
+    if (a.ready) { hook(k); a.timer = setTimeout(() => { a.slow = true; show(); }, 12000); }
     show(); sync();
     for (const o in APPS) load(o);                       // the other app loads quietly afterwards
   };
@@ -128,11 +133,13 @@ function theme() {
   $('meta[name=theme-color]').content = dark ? '#141916' : '#ffffff';
   $('#logo').src = mini ? (dark ? LOGO.iconDark : LOGO.iconLight) : (dark ? LOGO.dark : LOGO.light); $('#logo').className = mini ? 'mini' : '';
   for (const k in APPS) if (APPS[k].ready) run(k, "Theme.apply(); if (App.view === 'exec') App.refreshView()");
+  show();
 }
 
 /* Read the menu, the open section and the red count from an app. */
 function read(k) {
   const a = APPS[k], d = doc(k); if (!a.ready || !d) return;
+  if (!a.painted && $('#app', d)?.childElementCount) { a.painted = true; clearTimeout(a.timer); show(); }   // the app has drawn its first screen
   d.documentElement.classList.toggle('in-panel', !phone.matches);
   const links = [...d.querySelectorAll('.topbar .nav a')];
   if (links.length) a.menu = links.map(l => ({ href: l.getAttribute('href'), name: l.textContent.trim(), icon: l.querySelector('svg')?.outerHTML || '', on: l.hasAttribute('aria-current') }));
@@ -171,9 +178,13 @@ function pick(k) { current = k; store.set('desk.app', k); history.replaceState(n
 function show() {
   const a = APPS[current], m = $('#msg');
   for (const k in APPS) if (APPS[k].frame) { APPS[k].frame.classList.toggle('off', k !== current); APPS[k].frame.inert = k !== current; }
-  document.title = a.name + ' · Switchon Desk'; m.hidden = !!a.ready;
-  if (a.ready === undefined) m.textContent = 'Opening ' + a.name + '…';
-  if (a.ready === false) { m.innerHTML = '<p></p><a></a>'; $('p', m).textContent = a.name + ' could not open here. Check your connection and reload, or open it on its own.'; $('a', m).textContent = 'Open ' + a.name; $('a', m).href = a.start; }
+  document.title = a.name + ' · Switchon Desk'; m.hidden = !!(a.ready && a.painted); if (m.hidden) return;
+  const failed = a.ready === false, state = [current, failed, a.slow, isDark()].join();
+  if (m.dataset.state === state) return; m.dataset.state = state;   // redraw only on a change, so the logo turns smoothly
+  m.innerHTML = (failed ? '' : `<img alt="" src="${isDark() ? LOGO.iconDark : LOGO.iconLight}">`) + '<b></b><p></p>' + (failed || a.slow ? '<div class="row"><button type="button">Try again</button><a target="_blank" rel="noopener"></a></div>' : '');
+  $('b', m).textContent = failed ? a.name + ' could not open' : 'Loading ' + a.name + '…';
+  $('p', m).textContent = failed ? 'Check your internet connection, then try again.' : a.slow ? 'This is taking longer than usual. The internet or the database may be slow.' : 'Getting the latest data.';
+  if (failed || a.slow) { $('a', m).textContent = 'Open ' + a.name + ' on its own'; $('a', m).href = a.start; $('button', m).onclick = () => location.reload(); }
 }
 $('#fold').onclick = () => { folded = !folded; store.set('desk.folded', folded ? '1' : '0'); theme(); sync(); };
 phone.addEventListener('change', () => { last = ''; sync(); });
