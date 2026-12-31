@@ -89,6 +89,8 @@ function load(k) {
   f.title = a.name; f.allow = 'camera; clipboard-write; fullscreen'; f.className = 'off'; f.src = a.start;
   f.onload = () => {
     a.ready = run(k, 'typeof App') === 'object';
+    if (a.ready) a.tries = 0;
+    else if ((a.tries = (a.tries || 0) + 1) <= 3) { a.ready = undefined; a.wait = setTimeout(() => { f.src = a.start; }, a.tries * 1500); }   // a dropped request: try again quietly
     a.painted = a.slow = false; clearTimeout(a.timer);
     if (a.ready) { hook(k); a.timer = setTimeout(() => { a.slow = true; show(); }, 12000); }
     show(); sync();
@@ -96,6 +98,11 @@ function load(k) {
   };
   $('main').append(f);
 }
+
+function retry(k) {
+  const a = APPS[k]; clearTimeout(a.wait); clearTimeout(a.timer); a.tries = 0; a.ready = undefined; a.painted = a.slow = false; a.frame.src = a.start; show();
+}
+addEventListener('online', () => { for (const k in APPS) if (APPS[k].ready === false) retry(k); });
 
 /* Follow each app's own menu, so the panel always matches what that person may see. */
 function hook(k) {
@@ -179,12 +186,12 @@ function show() {
   const a = APPS[current], m = $('#msg');
   for (const k in APPS) if (APPS[k].frame) { APPS[k].frame.classList.toggle('off', k !== current); APPS[k].frame.inert = k !== current; }
   document.title = a.name + ' · Switchon Desk'; m.hidden = !!(a.ready && a.painted); if (m.hidden) return;
-  const failed = a.ready === false, state = [current, failed, a.slow, isDark()].join();
+  const failed = a.ready === false, state = [current, failed, a.slow, !!a.tries, isDark()].join();
   if (m.dataset.state === state) return; m.dataset.state = state;   // redraw only on a change, so the logo turns smoothly
   m.innerHTML = (failed ? '' : `<img alt="" src="${isDark() ? LOGO.iconDark : LOGO.iconLight}">`) + '<b></b><p></p>' + (failed || a.slow ? '<div class="row"><button type="button">Try again</button><a target="_blank" rel="noopener"></a></div>' : '');
   $('b', m).textContent = failed ? a.name + ' could not open' : 'Loading ' + a.name + '…';
-  $('p', m).textContent = failed ? 'Check your internet connection, then try again.' : a.slow ? 'This is taking longer than usual. The internet or the database may be slow.' : 'Getting the latest data.';
-  if (failed || a.slow) { $('a', m).textContent = 'Open ' + a.name + ' on its own'; $('a', m).href = a.start; $('button', m).onclick = () => location.reload(); }
+  $('p', m).textContent = failed ? 'Check your internet connection, then try again.' : a.tries ? 'The connection dropped. Trying again…' : a.slow ? 'This is taking longer than usual. The internet or the database may be slow.' : 'Getting the latest data.';
+  if (failed || a.slow) { $('a', m).textContent = 'Open ' + a.name + ' on its own'; $('a', m).href = a.start; $('button', m).onclick = () => retry(current); }
 }
 $('#fold').onclick = () => { folded = !folded; store.set('desk.folded', folded ? '1' : '0'); theme(); sync(); };
 phone.addEventListener('change', () => { last = ''; sync(); });
